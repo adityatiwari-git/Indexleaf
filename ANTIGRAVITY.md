@@ -1,0 +1,66 @@
+# My first session with Indexleaf
+
+Open the folder that contains `app/`, `tests/` and `run.py`. Run `python run.py`. If you want to study the code first, put this in Antigravity.
+
+```text
+I’m studying this project so I can explain each decision myself.
+Read README.md, app/js/analysis.js and tests/analysis.test.js.
+Leave the files as they are. Start with findInText.
+Use the word “canopy” and show me the input, each step and the result.
+Ask me to predict what happens if page 1 is blank.
+Wait for me to answer before going to the next function.
+```
+
+## Start with a question
+
+**Why does the screen say page 2 when the code says 1?**
+
+Open `app/js/analysis.js` and find `findInText`. Try this example on paper.
+
+```js
+const paper = { pages: ["Morning light.", "Dense canopy."] }
+const result = findInText(paper, "Canopy")
+```
+
+The array starts at zero. The search visits the first string and finds nothing. It then visits the string at index 1. The word starts at position 6. The code keeps the original spelling, records the index for opening the right page and adds one for the label the reader sees.
+
+You should get one match, `pageIndex` equal to 1, the label `Page 2` and the word `canopy`. Find the test called “page order, count, case and original wording survive search” to see the same idea with two matches.
+
+## Trace one action at a time
+
+| What I click | First function to read | What happens next |
+| --- | --- | --- |
+| Add papers | `importFiles` in `main.js` | `readBatch` in `imports.js` reads one file at a time. `readPdf` in `pdf.js` extracts one string per page. `parseReferences` in `references.js` handles citation files. |
+| Save notes | `submit` in `main.js` | `update` saves the paper. `save` in `storage.js` writes to the browser. A note edit leaves the PDF untouched. |
+| Search the library | `filterPapers` in `analysis.js` | Checks citation fields and notes. `collectionPage` in `library.js` draws the matching cards. |
+| Compare | `comparePage` in `tools.js` | Each paper gets a column. `findInText` provides the excerpts. `evidence` draws the page links. |
+| Duplicates | `duplicates` in `analysis.js` | A map records earlier papers with the same key. Each matching pair gets one entry and a list of reasons. |
+| Export | `writeExport` in `main.js` | `toCsv` or `toRis` prepares the text. `download` in `ui.js` saves it locally. |
+
+All JavaScript names in the table refer to `app/js/`. Start with the short files. `main.js` connects the buttons to functions. `dialogs.js` builds the forms. `samples.js` holds the sample citations. `app/index.html` is the page frame. `app/style/library.css` controls the library and `work.css` controls the tools and dialogs. You can skip the third-party PDF reader internals.
+
+## One change worth making yourself
+
+The excerpts currently stop after four matches per paper. Find the two places where that limit is used, including the line a reader sees. Add a test for five matches. Then try showing three while keeping the total at five. Run `node --test` and make sure your explanation matches the code.
+
+## If you want to rebuild it yourself in an empty folder
+
+Keep this copy as a working reference. Start a separate empty project in Antigravity. Give it just this first task.
+
+```text
+Build the first screen of Indexleaf, a small research paper library.
+Use plain HTML, CSS and JavaScript modules. Start with three fictional
+papers in an array. Show a title, author, year and reading status.
+Add search and a bookmark button. Use a white page, a soft green sidebar
+and a readable serif heading. Keep the labels short.
+Write one small function each for filtering, rendering and bookmarking.
+Show how I can test them. Stop after this screen. Leave payments out.
+```
+
+Next, add storage and test a reload. Then import the CSV. Compare two papers and check the result by hand. Add PDF reading last. Keep the original examples unchanged so you can spot a regression.
+
+## A small research exercise
+
+Can two people independently find the same supporting passage? Start with the two fictional PDFs. Write the correct pages down before timing a search. Compare a regular PDF reader and Indexleaf. Record the query, source, correct page, page chosen and elapsed time. Alternate which tool goes first and use fresh examples. Report misses as well as times. Two practice files can show whether the procedure works. A claim about researchers needs a larger independent evaluation.
+
+If you later write this up, describe the parts you implemented, what you used coding assistance for and what you verified. Keep private papers outside the folder shared with a coding assistant.

@@ -50,7 +50,9 @@ To keep your guest notes, stay in the same tab. Save any open edits, register or
 
 Guest notes and collection changes survive a reload in the same tab. After the tab closes, a new session starts with your previous stored annotations, if any. An export provides another way to keep temporary notes. Keep exports and PDFs private.
 
-This build runs locally. It has no cloud sync, shared workspaces, email verification or email password recovery. A trusted operator who controls this computer can reset a local password with `python run.py changepassword reader@example.org` in the project environment, substituting the account's email. Keep the development server on your own machine.
+The standard launcher runs entirely on this computer. Signed-in sessions on the same server share a single account library. Indexleaf checks for changes when you return to a tab and every 45 seconds while a signed-in tab is visible. If another session has saved changes, copy any unsaved text and choose **Reload library**. A stale save cannot overwrite newer work.
+
+A [separate deployment guide](deploy/README.md) describes the optional invitation-only PostgreSQL preview. Your local data stays on this computer unless you deliberately transfer it. Shared workspaces, email verification and email recovery are future work. A trusted operator who controls this computer can reset a local password with `python run.py changepassword reader@example.org` in the project environment, substituting the account's email. Keep the development server on your own machine.
 
 ## Try it with the practice papers
 
@@ -87,7 +89,7 @@ Start with [the study guide](ANTIGRAVITY.md). The interface uses plain HTML, CSS
 
 The default `data/` folder holds the SQLite database, uploaded files and a private session key. Git ignores this directory. Stop the server before making a full copy and keep the folder together. To use a different location, set `INDEXLEAF_DATA` to a private directory outside `app/`. Setting `INDEXLEAF_NO_BROWSER=1` skips opening a browser.
 
-For a separate PostgreSQL database, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files.
+To test the local app with a separate PostgreSQL database and files on disk, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files. The hosted profile instead keeps PDF bytes in the same database as the paper records, so the two profiles should never share a database.
 
 Run tests in the activated Python environment. On Windows you can use `.venv\Scripts\python.exe` in place of `python`. The JavaScript tests need Node.js 22 or newer.
 

@@ -1,4 +1,7 @@
 /* Library status and account options */
+#sync-notice:not([hidden]) {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
+  gap:8px 18px;padding:12px var(--pad);background:#edf5ef;border-bottom:1px solid var(--line);font-size:.93rem}
+#sync-notice button {flex:none}
 .plan-meter {display:block;width:100%;margin:10px 0 0;padding:10px 9px;color:var(--green);border-radius:9px}
 .plan-meter:hover,.plan-meter:focus-visible {background:#e7f0eb}
 .plan-meter .between {gap:4px;font-size:.88rem}

@@ -52,7 +52,7 @@ export function addDialog(state) {
   const {remaining, total} = usage(state)
   show("Add papers", `<div class="plan-summary"><span>${state.plan.name} plan</span>
       <button class="plan-link" data-do="plans">${remaining} of ${total} slots available</button></div>
-    <p>${state.email ? "New papers go to My library on this computer." : "Papers stay in this browser. Notes and collection changes last for this tab."}</p>
+    <p>${state.email ? (state.access.hosted ? "Papers and PDFs will be uploaded to the test server. Use practice files only." : "New papers go to My library on this computer.") : "Papers stay in this browser. Notes and collection changes last for this tab."}</p>
     <label class="drop" id="drop">
       ${icon("Upload", 28)}<b>Choose files or drop them here</b>
       <small>PDF, RIS, NBIB, BibTeX, CSV, TSV or Indexleaf backup</small>
@@ -150,7 +150,7 @@ export function guide(state) {
     <h3>Match a PDF to a reference</h3><p>Open the reference and choose Attach PDF. Check the title first. This keeps your citation and notes.</p>
     <h3>Read and compare</h3><p>Open a paper to correct its details and take notes. Choose Select, mark up to ${state.plan.compare} papers and click Compare. Use Find to check a phrase against the source text.</p>
     <h3>Check before removing</h3><p>Two records can share a title and still describe different publications. Review both originals first. You can restore papers from Trash.</p>
-    <h3>Keep a copy</h3><p>${state.email ? "Signed-in papers are stored on this computer. Save a project from Compare to revisit your work." : "Guest papers stay in this browser. New notes and collection changes last for this tab. Register, then copy guest papers to keep them with your notes."} Export a backup regularly and keep your original PDFs.</p>
+    <h3>Keep a copy</h3><p>${state.email ? "Account papers are saved on the computer running Indexleaf. Other sessions can reload your changes." : "Guest papers stay in this browser. New notes and collection changes last for this tab. Register, then copy guest papers to keep them with your notes."} Export a backup regularly and keep your original PDFs.</p>
     <h3>Shortcuts</h3><p>Press / to search. Press Esc to close a window.</p>
   </div>`)
 }

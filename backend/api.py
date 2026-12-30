@@ -1,6 +1,7 @@
 """An account can only read or change its own library and PDF attachments."""
 import json
 import re
+from django.conf import settings
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F
@@ -145,14 +146,18 @@ def apply_changes(shelf, data, files, plan):
                     if paper.document:
                         obsolete.append(paper.document.name)
                     paper.document.save("paper.pdf", files[key], save=False)
-                    created.append(paper.document)
+                    if not settings.HOSTED:
+                        created.append(paper.document)
                 paper.save()
 
             if "settings" in data:
                 save_preferences(shelf, data["settings"], plan)
 
             for old in obsolete:
-                transaction.on_commit(lambda name=old: default_storage.delete(name), robust=True)
+                if settings.HOSTED:
+                    default_storage.delete(old)  # Part of this database transaction.
+                else:
+                    transaction.on_commit(lambda name=old: default_storage.delete(name), robust=True)
     except Exception:
         # File storage isn't rolled back by the database.
         for file in created:

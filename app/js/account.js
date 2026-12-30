@@ -5,7 +5,9 @@ const id = document.body.dataset.userId
 export const email = document.body.dataset.email
 let revision = 0
 
-export function watchSession() {
+// Check only the revision on focus and while the tab is visible.
+// Never replace an open form or a comparison with data from another tab.
+export function watchSession(onChange) {
   if ("BroadcastChannel" in window) {
     const updates = new BroadcastChannel("indexleaf-session")
     updates.onmessage = event => {
@@ -16,14 +18,25 @@ export function watchSession() {
   window.addEventListener("pageshow", event => {
     if (event.persisted) location.reload()
   })
-  window.addEventListener("focus", async () => {
+  let busy = false
+  async function check() {
+    if (busy || document.hidden) return
+    busy = true
     try {
       const response = await fetch("/api/session/", {cache:"no-store"})
-      if (response.ok && String((await response.json()).id ?? "") !== id) location.reload()
+      if (!response.ok) return
+      const info = await response.json()
+      if (String(info.id ?? "") !== id) return location.reload()
+      if (id) onChange(info.revision > revision, info.plan)
     } catch {
-      // Keep unsaved text visible if the local server is temporarily offline.
+      // A failed check leaves the current view untouched.
+    } finally {
+      busy = false
     }
-  })
+  }
+  window.addEventListener("focus", check)
+  document.addEventListener("visibilitychange", check)
+  if (id) window.setInterval(check, 45000)
 }
 
 async function request(path, options = {}) {
@@ -36,7 +49,7 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const error = await response.json().catch(() => null)
     const message = error?.detail || (Array.isArray(error) && error[0])
-    const problem = Error(message || "Could not save or open this item. Check the local server and try again.")
+    const problem = Error(message || "Could not save or open this item. Check your connection and try again.")
     problem.status = response.status
     problem.code = error?.code
     throw problem

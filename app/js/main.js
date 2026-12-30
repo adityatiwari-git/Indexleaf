@@ -31,7 +31,17 @@ function showPlans(reason = "") {
   modal.show("Plans and usage", planPanel(state, reason), "plans-dialog")
 }
 
+function checkUpdates(changed, plan = access.current) {
+  if (!changed && plan === access.current) return
+  const notice = $("#sync-notice")
+  notice.querySelector("span").textContent = changed
+    ? "Another session saved changes. Copy any unsaved edits before reloading."
+    : "Your plan has changed. Reload to see your new limits."
+  notice.hidden = false
+}
+
 function report(error) {
+  if (error.status === 409) checkUpdates(true)
   if (error.code === "paper_limit") return showPlans(error.message)
   console.error(error)
   const message = error.name === "QuotaExceededError"
@@ -176,7 +186,7 @@ async function chooseGuestPapers() {
   if (!remaining) return showPlans(capacityMessage(state, 1))
   const local = await guest.openLibrary(access.plans.guest.papers)
   guestChoices = copyCandidates(local.papers, state.papers)
-  modal.show("Copy guest papers", copyForm(guestChoices, remaining))
+  modal.show("Copy guest papers", copyForm(guestChoices, remaining, access.hosted))
 }
 
 async function copyGuestPapers(form) {
@@ -314,6 +324,7 @@ async function act(action, id) {
     case "nav": return go(id)
     case "folder": return go("folder", folders(state)[Number(id)])
     case "guide": return modal.guide(state)
+    case "reload-library": return location.reload()
     case "plans": return showPlans()
     case "copy-guest": return chooseGuestPapers()
     case "report": return downloadReport()
@@ -514,13 +525,13 @@ function listen() {
 }
 
 try {
-  account.watchSession()
+  account.watchSession(checkUpdates)
   Object.assign(state, await openLibrary(state.plan.papers))
   listen()
   render()
 } catch (error) {
   $("#content").innerHTML = state.email
-    ? '<h1>Library unavailable</h1><p>Check the local server and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'
+    ? '<h1>Library unavailable</h1><p>Check your connection and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'
     : '<h1>Guest library unavailable</h1><p>Allow browser storage or <a href="/login/">log in</a> to open an account.</p>'
   console.error(error)
 }

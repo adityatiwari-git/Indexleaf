@@ -1,5 +1,7 @@
 """Email sign-in with Django's password validators, sessions and CSRF forms."""
 from django import forms
+from django.conf import settings
+from django.utils.crypto import constant_time_compare
 from django.contrib.auth import login
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.views import LoginView
@@ -27,6 +29,19 @@ class SignInForm(AuthenticationForm):
 
 
 class RegisterForm(UserCreationForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if settings.SIGNUP_CODE:
+            self.fields["invitation"] = forms.CharField(
+                label="Preview invitation code", max_length=256,
+                widget=forms.PasswordInput(attrs={"autocomplete": "off"}),
+            )
+
+    def clean_invitation(self):
+        if not constant_time_compare(self.cleaned_data["invitation"], settings.SIGNUP_CODE):
+            raise forms.ValidationError("Check the preview invitation code.")
+        return ""
+
     # The built-in User model already enforces uniqueness on username.
     username = email_field()
     password2 = forms.CharField(label="Confirm password", strip=False,
@@ -45,6 +60,9 @@ class RegisterForm(UserCreationForm):
 
 class AccountPage:
     template_name = "account.html"
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(hosted=settings.HOSTED, **kwargs)
 
     def dispatch(self, request, *args, **kwargs):
         if request.user.is_authenticated:

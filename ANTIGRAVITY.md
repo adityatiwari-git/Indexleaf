@@ -59,6 +59,12 @@ On Windows, run this from the project folder after starting the app once.
 4. For a free account, read `apply_changes` in `backend/api.py`. Why does changing a note still work when a library has 31 papers?
 5. In `backend/test_plans.py`, find the tests for a downgrade, a report requested by a free account and a mixed batch of additions and deletions. Run them with `python run.py test backend.test_plans`.
 
+## What happens if the same library is open twice?
+
+Sign into one test account in two browser profiles at the same local address. Edit a paper in the first profile and return to the second. Look for the reload message. Before reloading, try to change the same paper using the old version. Your first edit should survive.
+
+Follow `watchSession` in `app/js/account.js`, `session` in `backend/urls.py` and `apply_changes` in `backend/api.py`. The revision is a number that increases on every successful save. Find where the database checks it. Run `python run.py test backend.test_sync` to see the tests.
+
 ## One change worth making yourself
 
 The excerpts currently stop after four matches per paper. Find the two places where that limit is used, including the line a reader sees. Add a test for five matches. Then try showing three while keeping the total at five. Run `node --test` and make sure your explanation matches the code.

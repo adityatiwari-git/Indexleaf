@@ -14,6 +14,12 @@ def document_path(paper, filename):
     return f"{paper.library_id}/{uuid4().hex}.pdf"
 
 
+class StoredDocument(models.Model):
+    """Optional private PDF store. Library metadata queries never select the bytes."""
+    name = models.CharField(max_length=100, primary_key=True)
+    content = models.BinaryField()
+
+
 class Paper(models.Model):
     library = models.ForeignKey(Library, related_name="papers", on_delete=models.CASCADE)
     key = models.CharField(max_length=60)

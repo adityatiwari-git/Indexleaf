@@ -137,7 +137,7 @@ class Libraries(TestCase):
         response = self.a.get(self.url)
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(b"".join(response.streaming_content), pdf().read())
-        response.close()
+        self.assertTrue(response.closed)
 
     def test_edit_preserves_attachment_and_delete_cleans_up(self):
         change(self.a, papers=[paper("First")], uploads={KEY: pdf()})
@@ -158,7 +158,7 @@ class Libraries(TestCase):
         self.assertEqual(len(list(Path(self.directory.name).rglob("*.pdf"))), 1)
         response = self.a.get(self.url)
         self.assertEqual(b"".join(response.streaming_content), content)
-        response.close()
+        self.assertTrue(response.closed)
 
     def test_an_open_tab_cannot_load_a_different_account(self):
         old_id = self.a.get("/api/session/").json()["id"]

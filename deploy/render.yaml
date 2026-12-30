@@ -1,0 +1,30 @@
+# Optional test environment. This file does not deploy itself.
+services:
+  - type: web
+    name: indexleaf-preview
+    runtime: python
+    region: singapore
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install -r deploy/requirements.txt && python run.py collectstatic --noinput --ignore=index.html
+    startCommand: python run.py migrate --noinput && gunicorn backend.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 3 --timeout 120 --no-control-socket
+    healthCheckPath: /healthz/
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: backend.hosted
+      - key: PYTHON_VERSION
+        value: "3.12.16"
+      - key: INDEXLEAF_SECRET_KEY
+        generateValue: true
+      - key: INDEXLEAF_SIGNUP_CODE
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: indexleaf-preview-db
+          property: connectionString
+databases:
+  - name: indexleaf-preview-db
+    region: singapore
+    plan: free
+    postgresMajorVersion: "16"
+    ipAllowList: []

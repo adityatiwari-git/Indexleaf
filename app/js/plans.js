@@ -53,7 +53,7 @@ export function planPanel(state, reason = "") {
     ${state.email
       ? (used < total ? button("copy-guest","Copy guest papers","Files","outline") : button("close","Back to library","","outline"))
       : `<div class="plan-actions"><a class="btn primary" href="/register/">Create free account</a><a href="/login/">Log in</a></div>
-         <small>After signing in, choose which guest papers to copy on this computer.</small>`}`
+         <small>After signing in, choose which guest papers to copy into your account.</small>`}`
 }
 
 export function copyCandidates(guestPapers, accountPapers) {
@@ -61,11 +61,11 @@ export function copyCandidates(guestPapers, accountPapers) {
   return guestPapers.filter(p => !p.sample && !p.trashed && !seen.has(p.id))
 }
 
-export function copyForm(papers, remaining) {
+export function copyForm(papers, remaining, hosted = false) {
   if (!papers.length) return "<p>No new guest papers in this browser. Samples, Trash and papers already copied are skipped.</p>"
   const max = Math.min(remaining, 30)
   return `<form id="copy-form">
-    <p>Copy papers, attached PDFs and notes into this account. The originals stay in this browser.</p>
+    <p>Copy papers, attached PDFs and notes ${hosted ? "to the test server" : "into this local account"}. The originals stay in this browser.</p>
     <div class="copy-list">${papers.map(p => `<label>
       <input type="checkbox" name="papers" value="${esc(p.id)}" ${papers.length <= max ? "checked" : ""}>
       <span>${esc(p.title)}<small>${p.pdf ? "PDF · " : ""}${esc(cite(p))}</small></span></label>`).join("")}</div>

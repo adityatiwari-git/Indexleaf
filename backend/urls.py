@@ -7,7 +7,7 @@ from django.urls import path, re_path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.static import serve
-from . import api, reviews
+from . import api, billing, pages, reviews
 from .accounts import (
     PasswordResetCompletePage, PasswordResetConfirmPage, PasswordResetDonePage,
     PasswordResetRequest, Register, SignIn, VerifyEmailConfirm, VerifyEmailResend,
@@ -60,6 +60,13 @@ def asset(request, path):
 urlpatterns = [
     path("", home),
     path("index.html", home),
+    path("welcome/", pages.welcome, name="welcome"),
+    path("pricing/", pages.pricing, name="pricing"),
+    path("terms/", pages.terms, name="terms"),
+    path("privacy/", pages.privacy, name="privacy"),
+    path("account/", pages.account_settings, name="account-settings"),
+    path("account/export/", pages.account_export, name="account-export"),
+    path("account/delete/", pages.account_delete, name="account-delete"),
     path("healthz/", health),
     path("login/", never_cache(SignIn.as_view())),
     path("register/", never_cache(Register.as_view())),
@@ -70,6 +77,7 @@ urlpatterns = [
     path("password-reset/done/", never_cache(PasswordResetDonePage.as_view()), name="password-reset-done"),
     path("password-reset/<str:uidb64>/<str:token>/", never_cache(PasswordResetConfirmPage.as_view()), name="password-reset-confirm"),
     path("password-reset/complete/", never_cache(PasswordResetCompletePage.as_view()), name="password-reset-complete"),
+    path("api/billing/webhook/", billing.billing_webhook, name="billing-webhook"),
     path("api/session/", session),
     path("api/library/", api.library),
     path("api/search/", api.search_papers),

@@ -55,6 +55,9 @@ if email_host:
     EMAIL_TIMEOUT = 15
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", DEFAULT_FROM_EMAIL).strip() or DEFAULT_FROM_EMAIL
 REQUIRE_EMAIL_VERIFICATION = os.environ.get("INDEXLEAF_REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
+BILLING_PROVIDER = os.environ.get("INDEXLEAF_BILLING_PROVIDER", "preview").strip().lower() or "preview"
+BILLING_WEBHOOK_SECRET = os.environ.get("INDEXLEAF_BILLING_WEBHOOK_SECRET", "").strip()
+CONTACT_EMAIL = os.environ.get("INDEXLEAF_CONTACT_EMAIL", "").strip()
 
 # Only use behind a trusted reverse proxy that sets X-Forwarded-Proto itself.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

@@ -1,0 +1,73 @@
+{% extends "public_page.html" %}
+{% block title %}Pricing · Indexleaf{% endblock %}
+{% block content %}
+<section class="site-hero">
+  <span class="site-badge{% if not live_billing %} draft{% endif %}">{% if live_billing %}Subscriptions open{% else %}Billing preview — not charging yet{% endif %}</span>
+  <h1>Simple plans for individual researchers</h1>
+  <p>Start free with full comparison, note-taking, and systematic review exports. Upgrade later only if you need larger libraries and consolidated printable reports.</p>
+</section>
+
+<section class="site-grid" aria-label="Plans">
+  <article class="site-card">
+    <h2>{{ plans.guest.name }}</h2>
+    <p class="site-price">Free</p>
+    <p>Try Indexleaf immediately in your browser — no account needed.</p>
+    <ul class="site-list">
+      <li>Up to {{ plans.guest.papers }} personal papers</li>
+      <li>Compare {{ plans.guest.compare }} papers side by side</li>
+      <li>Fictional demo review workspace</li>
+      <li>Stored in this browser tab only</li>
+    </ul>
+    <a class="btn outline" href="/" style="margin-top:auto">Open guest library</a>
+  </article>
+
+  <article class="site-card featured">
+    <span class="site-badge">Most popular for students</span>
+    <h2>{{ plans.free.name }}</h2>
+    <p class="site-price">Free</p>
+    <p>For coursework, literature surveys, and individual systematic reviews.</p>
+    <ul class="site-list">
+      <li>Up to {{ plans.free.papers }} personal papers</li>
+      <li>Compare {{ plans.free.compare }} papers side by side</li>
+      <li>Saved comparison projects</li>
+      <li>Online search (PubMed, Crossref, OpenAlex)</li>
+      <li>Full Reviews workspace &amp; CSV/JSON/SVG exports</li>
+    </ul>
+    {% if signed_in %}
+      <a class="btn primary" href="/account/" style="margin-top:auto">View your account</a>
+    {% else %}
+      <a class="btn primary" href="/register/" style="margin-top:auto">Create free account</a>
+    {% endif %}
+  </article>
+
+  <article class="site-card">
+    <h2>{{ plans.pro.name }}</h2>
+    <p class="site-price">₹39<small style="display:inline;font-size:.95rem;color:var(--muted)"> / mo · US$3 elsewhere</small></p>
+    <p>{% if live_billing %}For thesis writers and active researchers managing larger libraries.{% else %}Planned launch price. Live checkout is not open yet.{% endif %}</p>
+    <ul class="site-list">
+      <li>Up to {{ plans.pro.papers }} personal papers</li>
+      <li>Compare {{ plans.pro.compare }} papers side by side</li>
+      <li>Everything in Free</li>
+      <li>Consolidated printable comparison &amp; review reports (HTML/PDF print)</li>
+    </ul>
+    {% if signed_in %}
+      <a class="btn outline" href="/account/" style="margin-top:auto">Check plan status</a>
+    {% else %}
+      <a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>
+    {% endif %}
+  </article>
+</section>
+
+<div class="site-table-wrap">
+  <table class="site-table">
+    <thead><tr><th>Feature</th><th>Guest</th><th>Free</th><th>Pro</th></tr></thead>
+    <tbody>
+      <tr><td>Personal papers (Trash counts)</td><td>{{ plans.guest.papers }}</td><td>{{ plans.free.papers }}</td><td>{{ plans.pro.papers }}</td></tr>
+      <tr><td>Compare side by side</td><td>{{ plans.guest.compare }}</td><td>{{ plans.free.compare }}</td><td>{{ plans.pro.compare }}</td></tr>
+      <tr><td>Online search &amp; saved projects</td><td>—</td><td>Included</td><td>Included</td></tr>
+      <tr><td>Reviews workspace &amp; PRISMA 2020 SVG/CSV</td><td>Preview</td><td>Included</td><td>Included</td></tr>
+      <tr><td>Consolidated printable reports</td><td>—</td><td>—</td><td>Included</td></tr>
+    </tbody>
+  </table>
+</div>
+{% endblock %}

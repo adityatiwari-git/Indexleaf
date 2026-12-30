@@ -1,0 +1,44 @@
+{% extends "public_page.html" %}
+{% block title %}Indexleaf · A calm workspace for comparing research papers{% endblock %}
+{% block content %}
+<section class="site-hero">
+  <span class="site-badge">Dedicated research desk</span>
+  <h1>Drop your research papers. Compare them cleanly in one place.</h1>
+  <p>Stop juggling a dozen PDF tabs or pasting one paper at a time into a generic chat window. Indexleaf keeps your papers, extracted text, main points, side-by-side comparisons, and PRISMA 2020 systematic reviews organized together.</p>
+  <div class="site-cta">
+    {% if signed_in %}
+      <a class="btn primary" href="/">Open your library</a>
+      <a class="btn outline" href="/account/">Account settings</a>
+    {% else %}
+      <a class="btn primary" href="/register/">Start free</a>
+      <a class="btn outline" href="/">Try guest library (no signup)</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="site-grid" aria-label="How Indexleaf works">
+  <article class="site-card">
+    <h2>1. Collect papers effortlessly</h2>
+    <p>Drop PDFs, import RIS / BibTeX / CSV files, or search PubMed, Crossref, and OpenAlex directly into your private library.</p>
+  </article>
+  <article class="site-card">
+    <h2>2. Extract main points &amp; compare</h2>
+    <p>Keep research questions, methods, findings, limitations, and exact PDF page notes in a structured side-by-side comparison table.</p>
+  </article>
+  <article class="site-card">
+    <h2>3. Run structured reviews</h2>
+    <p>Log searches, remove duplicates with provenance, screen in two stages, link multi-report studies, and export a PRISMA 2020 flow diagram.</p>
+  </article>
+</section>
+
+<section class="site-two" aria-label="Why Indexleaf">
+  <article class="site-card">
+    <h3>Why not just use a PDF viewer + AI chat?</h3>
+    <p>Single-paper chats lose track of sources when you compare 5–20 studies. You end up scrolling through long threads trying to remember which claim came from which PDF.</p>
+  </article>
+  <article class="site-card">
+    <h3>Built for researcher control</h3>
+    <p>Your papers, notes, and reviews stay linked to exact citations. Export everything anytime as CSV, RIS, JSON backups, or printable reports — zero lock-in.</p>
+  </article>
+</section>
+{% endblock %}

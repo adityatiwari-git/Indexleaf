@@ -23,8 +23,15 @@ Branch: `feature/review-workspace` (based on `origin/main` at `2e0ffa5`)
   - Added `S3DocumentStorage` (private Cloudflare R2 / AWS S3 / B2 / MinIO adapter with safe key validation, no public URLs, lazy `boto3` import) in `backend/storage.py` and updated `backend/api.py` to check `default_storage.transactional` so external deletes run on `transaction.on_commit`.
   - Added optional SMTP & S3/R2 env config in `backend/hosted.py` and `deploy/README.md`, plus `backend/test_saas_phase_a.py`.
 
-## Pending verification / next SaaS phases
-- [ ] Live Django-backed browser test on Windows (`python run.py migrate`, `test`, manual click-through).
-- [ ] Live PostgreSQL migration/test run (`INDEXLEAF_DB_NAME`), SMTP delivery test, and Cloudflare R2/S3 smoke test.
-- [ ] **Phase B:** Payment provider & webhook-synced subscriptions (replacing local `setplan` preview group), landing page, Terms/Privacy Policy, account deletion & full data export, automated daily DB backups, and error monitoring.
+- [x] Merged PR #6 (`feature/saas-auth-storage` → `main` at `10a6f86`).
+- [x] **Public SaaS v1.0 Phase B (`feature/saas-phase-b`):**
+  - Added public landing (`/welcome/`), pricing (`/pricing/` driven directly from `backend.plans.PLANS`), and clearly labeled draft legal pages (`/terms/`, `/privacy/`).
+  - Added signed-in `/account/` settings page with email verification badge, billing/plan summary, one-click full account export ZIP (`/account/export/` with `library.json` + `reviews/*.json`), and password-confirmed self-serve account deletion (`/account/delete/` with safe PDF cleanup).
+  - Added provider-agnostic `Subscription` and `BillingEvent` models (`backend/migrations/0005_subscriptions.py`), `plan_for(user)` integration preserving `setplan` preview groups, and HMAC-SHA256 signed idempotent webhook endpoint (`POST /api/billing/webhook/` returning `503` when unconfigured and `403` on bad signatures).
+  - Added `backend/test_saas_phase_b.py` and linked `/account/`, `/pricing/`, `/privacy/`, and `/terms/` inside `app/js/plans.js`.
+
+## Pending before public paid launch
+- [ ] Pick final live billing provider (**Paddle / Lemon Squeezy** for global Merchant of Record, or **Razorpay** for India-first) and wire checkout/portal URLs + provider-specific webhook payload adapter.
+- [ ] Legal review of draft `/terms/` and `/privacy/` templates + real contact email.
+- [ ] Live Django-backed browser test on Windows, live PostgreSQL run, SMTP delivery test, Cloudflare R2/S3 bucket test, and automated daily DB backups + error monitoring.
 - [ ] **Phase C (post-launch):** Grounded citation-backed AI helpers, OCR for scanned PDFs, normalized review tables for >5,000 records, and shared team workspaces.

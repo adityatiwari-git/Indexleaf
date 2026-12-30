@@ -10,4 +10,8 @@ PLANS = {
 def plan_for(user):
     if not user.is_authenticated:
         return "guest"
+    from .models import Subscription
+    sub = Subscription.objects.filter(user=user, status="active", plan="pro").exists()
+    if sub:
+        return "pro"
     return "pro" if user.groups.filter(name=PRO_GROUP).exists() else "free"

@@ -35,10 +35,8 @@ if s3_bucket:
     S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "").strip() or None
     S3_REGION = os.environ.get("S3_REGION", "auto").strip() or "auto"
     S3_PREFIX = os.environ.get("S3_PREFIX", "documents").strip().strip("/")
-    STORAGE_IN_DB = False
     DEFAULT_STORAGE_BACKEND = "backend.storage.S3DocumentStorage"
 else:
-    STORAGE_IN_DB = True
     DEFAULT_STORAGE_BACKEND = "backend.storage.DatabaseStorage"
 
 STORAGES = {

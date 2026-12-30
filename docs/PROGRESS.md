@@ -20,7 +20,7 @@ Branch: `feature/review-workspace` (based on `origin/main` at `2e0ffa5`)
 - [x] **Public SaaS v1.0 Phase A (`feature/saas-auth-storage`):**
   - Added additive `UserVerification` model + migration `backend/migrations/0004_email_verification.py`.
   - Added email verification (`/verify-email/resend/`, `/verify-email/<uid>/<token>/`) and password reset (`/password-reset/`, `/password-reset/done/`, `/password-reset/<uid>/<token>/`, `/password-reset/complete/`) with single-use invalidating tokens, neutral non-enumerating responses, rate limits, and optional `INDEXLEAF_REQUIRE_EMAIL_VERIFICATION` enforcement (default `False` locally so existing workflows stay frictionless).
-  - Added `S3DocumentStorage` (private Cloudflare R2 / AWS S3 / B2 / MinIO adapter with safe key validation, no public URLs, lazy `boto3` import) in `backend/storage.py` and updated `backend/api.py` to check `settings.STORAGE_IN_DB` so external deletes run on `transaction.on_commit`.
+  - Added `S3DocumentStorage` (private Cloudflare R2 / AWS S3 / B2 / MinIO adapter with safe key validation, no public URLs, lazy `boto3` import) in `backend/storage.py` and updated `backend/api.py` to check `default_storage.transactional` so external deletes run on `transaction.on_commit`.
   - Added optional SMTP & S3/R2 env config in `backend/hosted.py` and `deploy/README.md`, plus `backend/test_saas_phase_a.py`.
 
 ## Pending verification / next SaaS phases

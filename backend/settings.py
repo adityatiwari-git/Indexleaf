@@ -24,7 +24,6 @@ def local_secret():
 SECRET_KEY = os.environ.get("INDEXLEAF_SECRET_KEY") or local_secret()
 DEBUG = False
 HOSTED = False
-STORAGE_IN_DB = False
 REQUIRE_EMAIL_VERIFICATION = False
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 DEFAULT_FROM_EMAIL = "Indexleaf <noreply@indexleaf.local>"

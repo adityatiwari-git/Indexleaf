@@ -9,6 +9,7 @@ from .models import StoredDocument
 
 class DatabaseStorage(Storage):
     """Stores PDFs inside PostgreSQL for small previews with no persistent disk."""
+    transactional = True
 
     def _save(self, name, content):
         StoredDocument.objects.create(name=name, content=content.read())

@@ -31,3 +31,19 @@ class Paper(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["library", "key"], name="paper_in_library")
         ]
+
+
+class Review(models.Model):
+    """Independent systematic review workspace sharing ownership with Library."""
+    library = models.ForeignKey(Library, related_name="reviews", on_delete=models.CASCADE)
+    key = models.CharField(max_length=60)
+    title = models.CharField(max_length=300)
+    is_example = models.BooleanField(default=False)
+    data = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["library", "key"], name="review_in_library")
+        ]

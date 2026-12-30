@@ -19,7 +19,8 @@ export function pickerList(state) {
 function pickForComparison(state) {
   const count = state.compareIds.length
   return headline("Compare", "", button("make-table", "Compare " + count + (count === 1 ? " paper" : " papers"), "Columns2", "primary")) +
-    `<p>Choose two to four papers.</p>
+    `<p>${state.plan?.compare === 2 ? "Choose 2 papers." : "Choose 2 to " + (state.plan?.compare ?? 4) + " papers."}
+      ${state.plan ? `<button class="plan-link" data-do="plans">${state.plan.name} plan</button>` : ""}</p>
     <input type="search" placeholder="Find a paper" aria-label="Find a paper to compare"
       id="picker-search" value="${esc(state.pickerSearch)}">
     <div class="picker">${pickerList(state)}</div>`
@@ -53,7 +54,12 @@ export function comparePage(state) {
   function row(label, value) {
     return `<tr><th scope="row">${esc(label)}</th>${papers.map(p => `<td>${value(p)}</td>`).join("")}</tr>`
   }
-  return headline("Compare", papers.length, button("choose","Change papers","ListChecks")) +
+  const actions = `<div class="compare-actions">
+    ${button("choose","Change papers","ListChecks")}
+    ${button("report","Report",state.access?.current === "pro" ? "Download" : "Lock")}
+    ${button("save-project",state.projectId ? "Update project" : "Save project",state.email ? "Save" : "Lock","primary")}
+  </div>`
+  return headline("Compare", papers.length, actions) +
     phraseForm(state) + `<div class="scroll"><table class="matrix">
     <thead><tr><th scope="col">Paper</th>${headers.join("")}</tr></thead>
     <tbody>

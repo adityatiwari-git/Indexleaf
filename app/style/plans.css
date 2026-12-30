@@ -1,0 +1,61 @@
+/* Library status and account options */
+.plan-meter {display:block;width:100%;margin:10px 0 0;padding:10px 9px;color:var(--green);border-radius:9px}
+.plan-meter:hover,.plan-meter:focus-visible {background:#e7f0eb}
+.plan-meter .between {gap:4px;font-size:.88rem}
+.plan-meter .between>span {display:inline-flex;gap:3px;align-items:center;color:var(--muted);font-size:.83rem}
+.meter-track {display:block;margin-top:8px;background:#dce7e1;border-radius:4px;overflow:hidden}
+.meter-track i {display:block;height:4px;border-radius:4px;background:#36866c}
+.plan-meter+.switch {margin-top:5px}
+.account-links .user-email {display:block;color:var(--text)}
+.plan-link {color:var(--green);font-size:.92rem;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.guest-line {display:flex;align-items:center;flex-wrap:wrap;gap:5px 16px;margin:-9px 0 22px;font-size:.924rem}
+.guest-line b {color:var(--text);font-weight:600}
+.plan-summary {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-bottom:17px;font-size:.94rem}
+.plan-summary>span {color:var(--green);background:var(--mint);padding:5px 10px;border-radius:7px;font-weight:600}
+.plans-dialog {width:595px}
+.plans {width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;margin-bottom:12px;font-size:.92rem}
+.plans td,.plans th {text-align:center;vertical-align:middle;border-bottom:1px solid var(--line);padding:12px 5px}
+.plans th:first-child {text-align:left;width:39%;padding-left:0}
+.plans tbody th {font-weight:400;color:var(--text)}
+.plans .this-plan {background:#eef7f2;color:var(--green);font-weight:600}
+.plans thead .this-plan {border-radius:8px 8px 0 0}
+.pro-preview {display:grid;gap:4px;background:var(--side);padding:15px 17px;border:1px solid #e0eae4;border-radius:11px;
+  font-size:.93rem;margin:18px 0}
+.pro-preview b {color:var(--green)}
+.plan-actions {display:flex;align-items:center;flex-wrap:wrap;gap:20px;font-weight:600;margin-bottom:10px}
+.plan-actions .btn {display:inline-flex;align-items:center;text-decoration:none}
+.limit-message,.draft-note {background:#fdf6e9;color:#695334;padding:11px 14px;border-radius:9px;margin-bottom:16px}
+.copy-list {max-height:43dvh;overflow-y:auto;margin:10px 0;border-block:1px solid var(--line)}
+.modal-body .copy-list label {display:flex;align-items:center;cursor:pointer;gap:14px;margin:0;padding:13px 6px}
+.copy-list label+label,.saved-project+.saved-project {border-top:1px solid var(--line)}
+.copy-list label:hover,.saved-project:hover {background:var(--side)}
+.modal-body .copy-list input[type=checkbox] {accent-color:var(--green);height:18px;width:18px;flex:none;margin:0}
+.copy-list span,.saved-project span {min-width:0}
+.saved-project {display:flex;align-items:center;gap:10px;padding:6px}
+.saved-project button:first-child {justify-content:start;gap:12px;padding:8px 0;min-width:0;font-weight:600;flex:1}
+.saved-project small,.copy-list small {font-weight:400;margin-top:2px}
+.saved-project .icon {color:var(--green)}
+.saved-project .tool:hover .icon {color:#a83931}
+.compare-actions {display:flex;gap:9px;flex-wrap:wrap}
+.compare-actions .btn {padding-inline:12px}
+.matrix th:first-child {position:sticky;left:0;z-index:1;box-shadow:1px 0 var(--line)}
+@media(max-height:760px) {
+  .plan-meter {margin-top:4px;padding-block:6px}
+  .plan-meter+.switch {padding-top:10px}
+}
+@media(max-width:620px) {
+  .plans th,.plans td {font-size:.82rem;padding:10px 3px}
+  .plans th:first-child {width:34%}
+  .compare-actions {gap:6px}
+  .compare-actions .btn {font-size:.86rem;padding-inline:8px;height:38px}
+  .compare-actions .btn:not(.primary) .icon {display:none}
+  .guest-line {margin-top:0}
+}
+@media(max-width:440px) {
+  .plans-dialog .modal-body {padding:15px 12px}
+  .plans th,.plans td {font-size:.8rem;padding:10px 2px}
+  .plans th:first-child {width:35%}
+  .compare-actions .btn {font-size:.8rem;padding-inline:6px}
+  .compare-actions .btn .icon {display:none}
+}

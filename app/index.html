@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="./style/library.css">
   <link rel="stylesheet" href="./style/work.css">
   <link rel="stylesheet" href="./style/accounts.css">
+  <link rel="stylesheet" href="./style/plans.css">
+  {{ access|json_script:"library-access" }}
   <script type="module" src="./js/main.js"></script>
 </head>
 <body data-user-id="{{ user.pk|default_if_none:'' }}" data-email="{{ user.email|default:'' }}">
@@ -17,6 +19,7 @@
   <form method="post" id="logout-form" action="/logout/" hidden>{% csrf_token %}</form>
   {% endif %}
   <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol viewBox="0 0 24 24" id="Lock"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></symbol>
   <symbol viewBox="0 0 24 24" id="LibraryBig"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></symbol>
   <symbol viewBox="0 0 24 24" id="Bookmark"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/></symbol>
   <symbol viewBox="0 0 24 24" id="BookOpen"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>

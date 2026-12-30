@@ -8,14 +8,18 @@ import { readBatch } from "./imports.js"
 import { readPdf } from "./pdf.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
+import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
 
 const $ = selector => document.querySelector(selector)
-const { openLibrary, read, save } = account.email ? account : guest
-const state = { email: account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
+const access = JSON.parse($("#library-access").textContent)
+const signedIn = access.current !== "guest"
+const { openLibrary, read, save } = signedIn ? account : guest
+const state = { access, plan:access.plans[access.current], email:account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
   selected: [], selecting: false, compareIds: [], pickerSearch: "", phrase: "", scope: "" }
 const getPaper = id => state.papers.find(p => p.id === id)
 const dialog = modal.dialog
 let exporting = [], moving = [], importing = false, toastTimer, searchTimer
+let guestChoices = []
 
 function notify(message) {
   clearTimeout(toastTimer)
@@ -23,7 +27,12 @@ function notify(message) {
   toastTimer = setTimeout(() => $("#toast").textContent = "", 3700)
 }
 
+function showPlans(reason = "") {
+  modal.show("Plans and usage", planPanel(state, reason), "plans-dialog")
+}
+
 function report(error) {
+  if (error.code === "paper_limit") return showPlans(error.message)
   console.error(error)
   const message = error.name === "QuotaExceededError"
     ? "Browser storage is full. Export a backup before removing any papers." : error.message
@@ -82,6 +91,7 @@ async function preference(values, rerender = true) {
 async function switchLibrary(sample) {
   await preference({sample}, false)
   state.compareIds = []
+  state.projectId = ""
   go()
 }
 
@@ -103,7 +113,8 @@ async function renameFolder(original, name) {
 
 async function addPapers(rows, files = []) {
   if (!rows.length) throw Error("No papers to add.")
-  if (rows.length + state.papers.filter(p => !p.sample).length > 10000) throw Error("This library holds up to 10,000 papers, including trash.")
+  const problem = capacityMessage(state, rows.length)
+  if (problem) throw Object.assign(Error(problem), {code:"paper_limit"})
   const target = !state.settings.sample && state.section === "folder" ? state.folder : ""
   const time = Date.now()
   const papers = rows.map((row,i) => ({
@@ -113,6 +124,7 @@ async function addPapers(rows, files = []) {
   const myFolders = [...new Set([...state.settings.myFolders,...papers.map(p => p.folder).filter(Boolean)])]
   await update({papers, files, settings:{...state.settings, sample:false, myFolders}}, false)
   state.compareIds = []
+  state.projectId = ""
   state.sort = "Date added"
   go()
   notify("Added " + papers.length + (papers.length === 1 ? " paper" : " papers"))
@@ -120,6 +132,7 @@ async function addPapers(rows, files = []) {
 
 async function attachPdf(paper, file) {
   if (!paper) throw Error("Paper not found.")
+  if (paper.sample) throw Error("Attach PDFs to personal papers only.")
   if (!file || !/\.pdf$/i.test(file.name)) throw Error("Choose a PDF.")
   if (file.size > 30 * 1024 * 1024) throw Error("File exceeds 30 MB.")
   importing = true
@@ -138,6 +151,7 @@ async function attachPdf(paper, file) {
 
 async function importFiles(files) {
   if (!files.length || importing) return
+  if (!usage(state).remaining) return showPlans(capacityMessage(state, 1))
   importing = true
   modal.show("Importing", '<p id="progress" role="status">Reading files…</p>')
   try {
@@ -150,9 +164,53 @@ async function importFiles(files) {
         ${button("close", "Close", "", "primary")}`)
     }
   } catch (error) {
+    if (error.code === "paper_limit") return showPlans(error.message)
     modal.show("Import stopped", button("add","Choose files","Upload"))
     report(error)
   } finally { importing = false }
+}
+
+async function chooseGuestPapers() {
+  if (!signedIn) return showPlans()
+  const {remaining} = usage(state)
+  if (!remaining) return showPlans(capacityMessage(state, 1))
+  const local = await guest.openLibrary(access.plans.guest.papers)
+  guestChoices = copyCandidates(local.papers, state.papers)
+  modal.show("Copy guest papers", copyForm(guestChoices, remaining))
+}
+
+async function copyGuestPapers(form) {
+  if (!signedIn || importing) return
+  const ids = new Set(new FormData(form).getAll("papers"))
+  const papers = guestChoices.filter(p => ids.has(p.id))
+  if (!papers.length) throw Error("Choose at least one paper.")
+  if (papers.length > 30) throw Error("Copy up to 30 papers at a time.")
+  const problem = capacityMessage(state, papers.length)
+  if (problem) throw Error(problem)
+  importing = true
+  const submit = form.querySelector("button.primary")
+  submit.disabled = true
+  try {
+    const files = []
+    let bytes = 0
+    for (const p of papers) {
+      if (!p.pdf) continue
+      const file = await guest.read("files", p.id)
+      if (!file) throw Error("Missing PDF for " + p.title + ". No papers copied.")
+      bytes += file.size
+      if (bytes > 100 * 1024 * 1024) throw Error("Choose a smaller batch under 100 MB.")
+      files.push([p.id, file])
+    }
+    const myFolders = [...new Set([...state.settings.myFolders, ...papers.map(p => p.folder).filter(Boolean)])]
+    await update({papers, files, settings:{...state.settings, myFolders, sample:false}}, false)
+    state.compareIds = []
+    state.projectId = ""
+    go()
+    notify("Copied " + papers.length + (papers.length === 1 ? " paper" : " papers") + " to your account")
+  } finally {
+    importing = false
+    submit.disabled = false
+  }
 }
 
 function offerExport(list) {
@@ -173,10 +231,53 @@ function writeExport(type) {
   dialog.close()
 }
 
+function canCompare(count) {
+  if (count <= state.plan.compare) return true
+  showPlans(`Your ${state.plan.name} plan compares up to ${state.plan.compare} papers at once.`)
+  return false
+}
+
 function chooseCompare(ids) {
+  if (!canCompare(ids.length)) return
+  state.projectId = ""
   state.compareIds = ids
   state.choosingCompare = ids.length < 2
   go("compare")
+}
+
+async function saveProject(name) {
+  const projects = state.settings.projects || []
+  if (!signedIn) return showPlans("Create a free account to save projects.")
+  if (!name) throw Error("Give the project a name.")
+  const id = state.projectId || crypto.randomUUID()
+  const project = {id, name, paperIds:state.compareIds, phrase:state.phrase}
+  await preference({projects:[project, ...projects.filter(p => p.id !== id)]}, false)
+  state.projectId = id
+  dialog.close()
+  render()
+  notify("Project saved")
+}
+
+async function openProject(id) {
+  const project = state.settings.projects.find(p => p.id === id)
+  if (!canCompare(project.paperIds.length)) return
+  const ids = project.paperIds.filter(key => {
+    const paper = getPaper(key)
+    return paper && !paper.trashed
+  })
+  if (ids.length < 2) throw Error("Fewer than two papers remain. Check Trash for the missing papers.")
+  const sample = !!getPaper(ids[0]).sample
+  if (sample !== state.settings.sample) await preference({sample}, false)
+  go("compare")
+  Object.assign(state, {compareIds:ids, choosingCompare:false, projectId:id, phrase:project.phrase})
+  renderContent()
+  if (ids.length !== project.paperIds.length) notify("Some papers are missing or in Trash.")
+}
+
+async function downloadReport() {
+  if (access.current !== "pro") return showPlans("Pro reports include your notes, sources and the first match for your search in each paper.")
+  const report = await account.comparisonReport(state.compareIds, state.phrase)
+  download("Indexleaf-comparison.html", report, "text/html")
 }
 
 function showOptions(p) {
@@ -212,7 +313,24 @@ async function act(action, id) {
     case "all": return go()
     case "nav": return go(id)
     case "folder": return go("folder", folders(state)[Number(id)])
-    case "guide": return modal.guide(state.email)
+    case "guide": return modal.guide(state)
+    case "plans": return showPlans()
+    case "copy-guest": return chooseGuestPapers()
+    case "report": return downloadReport()
+    case "projects":
+      if (!signedIn) return showPlans("Save a comparison and its search phrase with a free account.")
+      return modal.show("Saved projects", projectList(state))
+    case "save-project":
+      if (!signedIn) return showPlans(state.settings.sample
+        ? "Register to save projects. You can reopen these examples from the Sample library."
+        : "Register to save projects. After signing in, copy your guest papers and select them again.")
+      return modal.show("Save project", projectForm(state))
+    case "open-project": return openProject(id)
+    case "remove-project": return ask("Remove project?", "Your papers and notes will stay in the library.", "confirm-project", id)
+    case "confirm-project":
+      if (state.projectId === id) state.projectId = ""
+      await preference({projects:settings.projects.filter(project => project.id !== id)})
+      return modal.show("Saved projects", projectList(state))
     case "switch": return modal.choices("Choose library", [
       ["personal","My library","HardDrive","",!settings.sample],
       ["examples","Sample library","BookCopy","",settings.sample]])
@@ -228,14 +346,16 @@ async function act(action, id) {
       return renderContent()
     case "clear": state.status = state.search = ""; return render()
     case "more-results": state.limit += 48; return renderContent()
-    case "add": return modal.addDialog(state)
-    case "manual": return modal.metadataDialog(state)
-    case "paste": return modal.pasteDialog()
+    case "add": case "manual": case "paste":
+      if (!usage(state).remaining) return showPlans(capacityMessage(state, 1))
+      if (action === "manual") return modal.metadataDialog(state)
+      if (action === "paste") return modal.pasteDialog()
+      return modal.addDialog(state)
     case "open": return p && modal.detail(p)
     case "pdf": return p && openPdf(p)
     case "text": return p && modal.textDialog(p)
     case "edit": return p && modal.metadataDialog(state,p)
-    case "notes": return p && modal.notesDialog(p)
+    case "notes": return p && modal.notesDialog(p, state.email)
     case "status": return p && modal.statusMenu(p)
     case "more": return p && showOptions(p)
     case "star": return p && update({papers:[{...p, star:!p.star}]})
@@ -246,8 +366,8 @@ async function act(action, id) {
       return notify(action === "trash" ? "Moved to Trash. Restore it from the sidebar." : "Paper restored")
     case "erase": return ask("Delete permanently?", "This removes the paper, any attached PDF and your notes from this library.", "erase-confirm",id)
     case "erase-confirm": return update({remove:[id]})
-    case "new-folder": return modal.folderDialog()
-    case "edit-folder": return modal.folderDialog(state.folder)
+    case "new-folder": return modal.folderDialog(state)
+    case "edit-folder": return modal.folderDialog(state, state.folder)
     case "unfolder": return ask("Remove collection?", "The papers will stay in All papers.", "remove-folder")
     case "remove-folder": return renameFolder(state.folder, "")
     case "select":
@@ -262,12 +382,13 @@ async function act(action, id) {
       if (!moving.length) return notify("Select at least one paper.")
       return modal.moveDialog(state)
     case "compare-picked":
-      if (state.selected.length < 2 || state.selected.length > 4) return notify("Select two to four papers.")
+      if (state.selected.length < 2) return notify("Select at least two papers.")
       return chooseCompare(state.selected)
     case "add-compare": return chooseCompare([id])
     case "choose": state.choosingCompare = true; return renderContent()
     case "make-table":
       if (state.compareIds.length < 2) return notify("Select at least two papers.")
+      if (!canCompare(state.compareIds.length)) return
       state.choosingCompare = false
       return renderContent()
     case "scope": {
@@ -293,6 +414,8 @@ async function submit(form) {
   const data = Object.fromEntries(new FormData(form))
   const p = getPaper(form.dataset.id)
   switch (form.id) {
+    case "project-form": return saveProject(data.name.trim())
+    case "copy-form": return copyGuestPapers(form)
     case "folder-form":
       if (!data.name.trim()) throw Error("Enter a collection name.")
       return renameFolder(form.dataset.original,data.name.trim())
@@ -316,7 +439,7 @@ async function submit(form) {
       return p ? update({papers:[{...p,...data}]}) : addPapers([{...data,source:"Manual entry"}])
     case "notes-form":
       await update({papers:[{...p,...data}]})
-      return notify(state.email ? "Notes saved to your account" : "Notes saved on this device")
+      return notify(state.email ? "Notes saved to your account" : "Guest notes saved for this tab")
     case "find-text":
       state.phrase = data.term.trim()
       return renderContent()
@@ -348,6 +471,7 @@ function listen() {
     if (control) act(control.dataset.do, control.dataset.id).catch(report)
     if (event.target === dialog && !importing) dialog.close()
   })
+  dialog.addEventListener("close", () => { guestChoices = [] })
   dialog.addEventListener("cancel", event => { if (importing) event.preventDefault() })
   document.addEventListener("submit",event => {
     if (event.target.id === "logout-form") return
@@ -361,9 +485,9 @@ function listen() {
     if (el.id === "attach") attachPdf(getPaper(el.dataset.id), el.files[0]).catch(report)
     if (el.dataset.pick) {
       const id = el.dataset.pick
-      if (el.checked && state.compareIds.length >= 4) {
+      if (el.checked && !canCompare(state.compareIds.length + 1)) {
         el.checked = false
-        return notify("Compare up to four papers at a time.")
+        return
       }
       state.compareIds = el.checked ? [...state.compareIds,id] : state.compareIds.filter(x=>x !== id)
       const count = state.compareIds.length
@@ -391,7 +515,7 @@ function listen() {
 
 try {
   account.watchSession()
-  Object.assign(state, await openLibrary())
+  Object.assign(state, await openLibrary(state.plan.papers))
   listen()
   render()
 } catch (error) {

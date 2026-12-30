@@ -1,4 +1,5 @@
 import { esc, icon, tool, button, cover, headline, blank, options } from "./ui.js"
+import { planMeter } from "./plans.js"
 import { filterPapers } from "./analysis.js"
 
 export const colors = ["#478975", "#8a71c4", "#d9953f", "#d27383", "#5397b4", "#7c9351"]
@@ -47,12 +48,15 @@ export function sidebar(state) {
     ${tool("menu","X","Close sidebar","","mobile")}</div>
     <nav>
       <h3>Library</h3>${nav("all")}${nav("stars")}${nav("reading")}
+      <button class="nav-item" data-do="projects">${icon("Files",19)}Saved projects
+        <span class="total">${state.email ? state.settings.projects?.length || "" : icon("Lock",14)}</span></button>
       <h3>Tools</h3>${nav("compare")}${nav("insights")}${nav("duplicates")}
       <h3>Collections ${collections ? tool("new-folder", "Plus", "New collection") : ""}</h3>
       ${collections || button("new-folder", "New collection", "Plus", "light")}
     </nav>
     <footer>${nav("trash")}
       <button class="nav-item" data-do="guide">${icon("CircleHelp",19)}Quick guide</button>
+      ${state.plan ? planMeter(state) : ""}
       <button class="switch" data-do="switch">
         <span class="tile">${icon(state.settings.sample ? "BookCopy" : "HardDrive", 20)}</span>
         <span>${state.settings.sample ? "Sample library" : "My library"}<small>${state.email ? "Account library" : "Guest · This browser"}</small></span>
@@ -66,7 +70,7 @@ function accountLinks(email) {
     <a href="/login/">Log in</a>
     <a class="register" href="/register/">Register</a></div>`
   return `<div class="account-links">
-    <span class="user-email cut" title="${esc(email)}">${esc(email)}</span>
+    <button class="user-email cut" data-do="plans" title="${esc(email)} · Plans and usage">${esc(email)}</button>
     <button type="submit" form="logout-form">Log out</button></div>`
 }
 
@@ -137,10 +141,16 @@ export function collectionPage(state) {
       : section === "stars" || section === "reading"
         ? blank("Nothing here yet", section === "stars" ? "Bookmark a paper to find it here." : "Set a paper’s status to Reading.", button("all", "All papers", "LibraryBig"))
         : section === "folder" ? blank("This collection is empty", "Select papers in your library, then choose Move.", button("all", "All papers", "LibraryBig"))
-          : blank("Add your first paper", "Choose PDFs or import references from a database.", button("add", "Add papers", "Plus", "primary"))
+          : blank("Add your first paper", "Choose PDFs or import references from a database.",
+            button("add", "Add papers", "Plus", "primary") + (state.email ? button("copy-guest","Copy guest papers","Files","light") : ""))
   const selectedSet = new Set(selected)
   const cards = items.slice(0, state.limit).map(p => paperCard(p, state, selectedSet)).join("")
-  return headline(title, items.length, folderEdit + actions) + selection +
+  const guest = !state.email && state.plan && section === "all" && !state.selecting && !state.search
+  const hint = guest ? `<p class="guest-line">
+    <span>${settings.sample ? `<b>Sample library</b> · Try up to ${state.plan.papers} of your own papers.`
+      : "Your guest notes last until you close this tab."}</span>
+    <button class="plan-link" data-do="plans">View plans</button></p>` : ""
+  return headline(title, items.length, folderEdit + actions) + hint + selection +
     (cards ? `<div class="papers ${view}">${cards}</div>` : empty) +
     (items.length > state.limit ? button("more-results","Show more papers","Plus","outline load-more") : "")
 }

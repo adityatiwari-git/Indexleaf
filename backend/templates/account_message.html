@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ title }} · Indexleaf</title>
+  <link rel="icon" href="/icons/leaf.svg">
+  <link rel="stylesheet" href="/style/library.css">
+  <link rel="stylesheet" href="/style/accounts.css">
+</head>
+<body class="auth-page">
+  <main class="auth-panel">
+    <a class="brand" href="/"><img src="/icons/leaf.svg" alt="">Indexleaf</a>
+    <section class="auth-card">
+      <div class="cover" aria-hidden="true"><i style="--x:2;--y:0"></i></div>
+      <div class="auth-body">
+        <h1>{{ heading }}</h1>
+        <p{% if error %} class="auth-error" role="alert"{% endif %}>{{ message }}</p>
+        {% if action_url and action_label %}
+          <a class="primary btn" href="{{ action_url }}" style="margin-top:18px;width:100%">{{ action_label }}</a>
+        {% endif %}
+      </div>
+    </section>
+    <a class="guest" href="/">← Back to guest library</a>
+  </main>
+</body>
+</html>

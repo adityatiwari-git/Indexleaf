@@ -6,7 +6,7 @@ These files are optional. To keep running locally, use `Start-Indexleaf.bat` or 
 
 The preview runs one Django service behind an HTTPS proxy. PostgreSQL holds accounts, sessions, library records, projects and private PDF bytes. Loading a library reads paper metadata and extracted text. Opening a PDF fetches its bytes separately after checking the signed-in account.
 
-Use a fresh test database and practice documents. There is no automatic upload or migration from a local library. Set up independent backups before storing real work. This build has no billing, password reset by email or email verification. The invitation code limits new registrations. The local sign-in attempt counter is per process. Treat this as a private pilot.
+Use a fresh test database and practice documents. There is no automatic upload or migration from a local library. Set up independent backups before storing real work. This build has no billing yet; email verification and password reset are built in (configure SMTP below for real delivery). The invitation code limits new registrations. The local sign-in attempt counter is per process. Treat this as a private pilot until shared caching, backups, and billing are configured.
 
 ## Configuration
 
@@ -18,6 +18,15 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `INDEXLEAF_SIGNUP_CODE` | A separate private code of at least 12 characters, required at registration. Rotating it leaves existing accounts intact. |
 | `INDEXLEAF_HOST` | Exact hostname, without a scheme, path, port or wildcard. Defaults to `RENDER_EXTERNAL_HOSTNAME` on Render. |
 | `PORT` | HTTP port assigned by the platform. |
+| `EMAIL_HOST` | Optional SMTP host (Resend, Brevo, Postmark, SES). Omit to log email links to the server console. |
+| `EMAIL_PORT` / `EMAIL_USE_TLS` | Optional SMTP port (default `587`) and TLS flag (default `true`). |
+| `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | Optional SMTP credentials kept in the host's secret store. |
+| `DEFAULT_FROM_EMAIL` | Optional sender address (e.g. `Indexleaf <noreply@yourdomain.com>`). |
+| `INDEXLEAF_REQUIRE_EMAIL_VERIFICATION` | Set to `1` once SMTP is configured to require email confirmation before sign-in. |
+| `S3_BUCKET` | Optional private S3/Cloudflare R2 bucket for PDFs (install `boto3` when enabled). Omit to keep PDFs in PostgreSQL `StoredDocument`. |
+| `S3_ENDPOINT_URL` / `S3_REGION` | Optional S3 endpoint URL (required for Cloudflare R2) and region (default `auto`). |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Optional private object-storage credentials kept in the host's secret store. |
+| `S3_PREFIX` | Optional object key prefix (default `documents`). |
 
 The host must terminate HTTPS and replace the forwarded protocol header. Keep the worker behind that proxy. Do not expose a gunicorn worker directly. Never put real secrets in this repository.
 

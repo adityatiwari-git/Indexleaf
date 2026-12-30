@@ -149,7 +149,7 @@ def apply_changes(shelf, data, files, plan):
                     if paper.document:
                         obsolete.append(paper.document.name)
                     paper.document.save("paper.pdf", files[key], save=False)
-                    if not settings.HOSTED:
+                    if not settings.STORAGE_IN_DB:
                         created.append(paper.document)
                 paper.save()
 
@@ -157,7 +157,7 @@ def apply_changes(shelf, data, files, plan):
                 save_preferences(shelf, data["settings"], plan)
 
             for old in obsolete:
-                if settings.HOSTED:
+                if settings.STORAGE_IN_DB:
                     default_storage.delete(old)  # Part of this database transaction.
                 else:
                     transaction.on_commit(lambda name=old: default_storage.delete(name), robust=True)

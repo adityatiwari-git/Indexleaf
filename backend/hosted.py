@@ -27,10 +27,36 @@ database_url = required("DATABASE_URL")
 if not database_url.startswith(("postgres://", "postgresql://")):
     raise ImproperlyConfigured("The hosted preview requires PostgreSQL.")
 DATABASES = {"default": dj_database_url.parse(database_url, conn_max_age=60, conn_health_checks=True)}
+s3_bucket = os.environ.get("S3_BUCKET", "").strip()
+if s3_bucket:
+    S3_BUCKET = s3_bucket
+    S3_ACCESS_KEY_ID = required("S3_ACCESS_KEY_ID")
+    S3_SECRET_ACCESS_KEY = required("S3_SECRET_ACCESS_KEY")
+    S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "").strip() or None
+    S3_REGION = os.environ.get("S3_REGION", "auto").strip() or "auto"
+    S3_PREFIX = os.environ.get("S3_PREFIX", "documents").strip().strip("/")
+    STORAGE_IN_DB = False
+    DEFAULT_STORAGE_BACKEND = "backend.storage.S3DocumentStorage"
+else:
+    STORAGE_IN_DB = True
+    DEFAULT_STORAGE_BACKEND = "backend.storage.DatabaseStorage"
+
 STORAGES = {
-    "default": {"BACKEND": "backend.storage.DatabaseStorage"},
+    "default": {"BACKEND": DEFAULT_STORAGE_BACKEND},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
+
+email_host = os.environ.get("EMAIL_HOST", "").strip()
+if email_host:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = email_host
+    EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+    EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "").strip()
+    EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+    EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").strip().lower() not in ("0", "false", "no")
+    EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", DEFAULT_FROM_EMAIL).strip() or DEFAULT_FROM_EMAIL
+REQUIRE_EMAIL_VERIFICATION = os.environ.get("INDEXLEAF_REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
 
 # Only use behind a trusted reverse proxy that sets X-Forwarded-Proto itself.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

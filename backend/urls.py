@@ -8,7 +8,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.static import serve
 from . import api, reviews
-from .accounts import Register, SignIn
+from .accounts import (
+    PasswordResetCompletePage, PasswordResetConfirmPage, PasswordResetDonePage,
+    PasswordResetRequest, Register, SignIn, VerifyEmailConfirm, VerifyEmailResend,
+    is_email_verified,
+)
 from .plans import PLANS, plan_for
 from .models import Library
 
@@ -27,7 +31,12 @@ def session(request):
     if not user.is_authenticated:
         return JsonResponse({"id": None})
     revision = Library.objects.filter(owner=user).values_list("revision", flat=True).first()
-    return JsonResponse({"id": user.pk, "revision": revision or 0, "plan": plan_for(user)})
+    return JsonResponse({
+        "id": user.pk,
+        "revision": revision or 0,
+        "plan": plan_for(user),
+        "emailVerified": is_email_verified(user),
+    })
 
 
 @never_cache
@@ -55,6 +64,12 @@ urlpatterns = [
     path("login/", never_cache(SignIn.as_view())),
     path("register/", never_cache(Register.as_view())),
     path("logout/", LogoutView.as_view()),
+    path("verify-email/resend/", never_cache(VerifyEmailResend.as_view()), name="verify-email-resend"),
+    path("verify-email/<str:uidb64>/<str:token>/", never_cache(VerifyEmailConfirm.as_view()), name="verify-email-confirm"),
+    path("password-reset/", never_cache(PasswordResetRequest.as_view()), name="password-reset"),
+    path("password-reset/done/", never_cache(PasswordResetDonePage.as_view()), name="password-reset-done"),
+    path("password-reset/<str:uidb64>/<str:token>/", never_cache(PasswordResetConfirmPage.as_view()), name="password-reset-confirm"),
+    path("password-reset/complete/", never_cache(PasswordResetCompletePage.as_view()), name="password-reset-complete"),
     path("api/session/", session),
     path("api/library/", api.library),
     path("api/search/", api.search_papers),

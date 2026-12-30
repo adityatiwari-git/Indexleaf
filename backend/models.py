@@ -47,3 +47,10 @@ class Review(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["library", "key"], name="review_in_library")
         ]
+
+
+class UserVerification(models.Model):
+    """Tracks email verification status separately so existing auth_user rows stay untouched."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, related_name="verification", on_delete=models.CASCADE)
+    email_verified = models.BooleanField(default=False)
+    verified_at = models.DateTimeField(null=True, blank=True)

@@ -81,6 +81,33 @@ Follow `watchSession` in `app/js/account.js`, `session` in `backend/urls.py` and
 
 The excerpts currently stop after four matches per paper. Find the two places where that limit is used, including the line a reader sees. Add a test for five matches. Then try showing three while keeping the total at five. Run `node --test` and make sure your explanation matches the code.
 
+## Review workspace map (button → JS → API → database)
+
+| Action | JS entry function | API endpoint | Database operation |
+| --- | --- | --- | --- |
+| Open **Reviews** | `loadReviewsList` in `review-actions.js` | `GET /api/reviews/` | Lists `Review` summaries scoped to `library.owner = request.user` |
+| Create review / load demo | `handleReviewAction` (`rev-demo`) / `handleReviewSubmit` (`rev-new-form`) | `POST /api/reviews/` | Inserts `Review` row with `revision = 1` |
+| Save criteria / dedup / screening / evidence | `persistReview` in `review-actions.js` | `PUT /api/reviews/<key>/` | Atomic update checking `revision` (`409` if stale), increments `revision` |
+| Delete review | `handleReviewAction` (`rev-delete-confirm`) | `DELETE /api/reviews/<key>/` | Deletes `Review` only (`Paper` rows remain untouched) |
+| Restore review backup | `handleReviewSubmit` (`rev-restore-form`) | `POST /api/reviews/restore/` | Validates `Indexleaf-Review-1`, remaps all IDs, clears foreign `paperId`, inserts `Review` |
+| Printable Pro report | `handleReviewAction` (`rev-report-pro`) | `POST /api/reviews/<key>/report/` | Checks `plan_for(user) == "pro"`, recomputes PRISMA counts server-side, renders `review_report.html` |
+
+## Worked example of PRISMA counts
+
+Look at `createExampleReview()` in `app/js/review-model.js` and `computeFlow()`:
+- **Identified:** `12` source records (8 from Fictional Database A + 4 from Fictional Database B)
+- **Duplicates removed:** `2` confirmed DOI matches → **10** records enter screening
+- **Title/abstract excluded:** `3` → **7** reports sought for retrieval
+- **Not retrieved:** `1` marked unavailable → **6** reports assessed at full text
+- **Full-text excluded:** `2` (`Wrong outcome`: 1; `Insufficient detail or protocol only`: 1) → **4** included reports
+- **Distinct studies:** 2 of the 4 included reports share one `studyId` (the 2022 cohort and 2024 follow-up), so `studyKeys.size` is **`3` studies** representing **`4` reports**.
+
+## First three functions worth studying next
+
+1. `computeFlow` in `app/js/review-model.js` (and its Python mirror `compute_flow` in `backend/reviews.py`).
+2. `decideTitleAbstract` and `undoLastDecision` in `app/js/review-model.js` (how invalidation keeps totals honest without deleting notes).
+3. `review_detail` in `backend/reviews.py` (how `revision` prevents one tab from silently overwriting another).
+
 ## If you want to rebuild it yourself in an empty folder
 
 Keep this copy as a working reference. Start a separate empty project in Antigravity. Give it just this first task.

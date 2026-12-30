@@ -50,7 +50,9 @@
       <li>Everything in Free</li>
       <li>Consolidated printable comparison &amp; review reports (HTML/PDF print)</li>
     </ul>
-    {% if signed_in %}
+    {% if live_billing and checkout_url %}
+      <a class="btn primary" href="{{ checkout_url }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Upgrade to Pro</a>
+    {% elif signed_in %}
       <a class="btn outline" href="/account/" style="margin-top:auto">Check plan status</a>
     {% else %}
       <a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>

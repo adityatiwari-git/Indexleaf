@@ -27,8 +27,10 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `S3_ENDPOINT_URL` / `S3_REGION` | Optional S3 endpoint URL (required for Cloudflare R2) and region (default `auto`). |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Optional private object-storage credentials kept in the host's secret store. |
 | `S3_PREFIX` | Optional object key prefix (default `documents`). |
-| `INDEXLEAF_BILLING_PROVIDER` | Optional billing provider label (`preview`, `paddle`, `lemonsqueezy`, or `razorpay`). Defaults to `preview`. |
-| `INDEXLEAF_BILLING_WEBHOOK_SECRET` | Optional HMAC-SHA256 secret for `POST /api/billing/webhook/`. When unset, webhooks return `503` and refuse all writes. |
+| `INDEXLEAF_BILLING_PROVIDER` | Optional billing provider adapter (`preview`, `razorpay`, `lemonsqueezy`, or `paddle`). Defaults to `preview`. |
+| `INDEXLEAF_BILLING_WEBHOOK_SECRET` | Optional HMAC-SHA256 secret for `POST /api/billing/webhook/` (verifies `X-Razorpay-Signature`, `X-Signature`, `Paddle-Signature`, or `X-Indexleaf-Signature`). Unset returns `503`. |
+| `INDEXLEAF_CHECKOUT_URL` | Optional `https://` hosted checkout link shown on `/pricing/` and `/account/` only when live billing is enabled. |
+| `INDEXLEAF_BILLING_PORTAL_URL` | Optional `https://` self-serve subscription management URL shown to active subscribers on `/account/`. |
 | `INDEXLEAF_CONTACT_EMAIL` | Optional project contact email shown on legal pages and sent to NCBI/Crossref during online search. |
 
 The host must terminate HTTPS and replace the forwarded protocol header. Keep the worker behind that proxy. Do not expose a gunicorn worker directly. Never put real secrets in this repository.

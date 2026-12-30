@@ -30,8 +30,14 @@ Branch: `feature/review-workspace` (based on `origin/main` at `2e0ffa5`)
   - Added provider-agnostic `Subscription` and `BillingEvent` models (`backend/migrations/0005_subscriptions.py`), `plan_for(user)` integration preserving `setplan` preview groups, and HMAC-SHA256 signed idempotent webhook endpoint (`POST /api/billing/webhook/` returning `503` when unconfigured and `403` on bad signatures).
   - Added `backend/test_saas_phase_b.py` and linked `/account/`, `/pricing/`, `/privacy/`, and `/terms/` inside `app/js/plans.js`.
 
-## Pending before public paid launch
-- [ ] Pick final live billing provider (**Paddle / Lemon Squeezy** for global Merchant of Record, or **Razorpay** for India-first) and wire checkout/portal URLs + provider-specific webhook payload adapter.
-- [ ] Legal review of draft `/terms/` and `/privacy/` templates + real contact email.
-- [ ] Live Django-backed browser test on Windows, live PostgreSQL run, SMTP delivery test, Cloudflare R2/S3 bucket test, and automated daily DB backups + error monitoring.
+- [x] Merged PR #7 (`feature/saas-phase-b` → `main` at `123250e`).
+- [x] **SaaS Billing Adapters, PostgreSQL CI & Launch Checklist (`feature/saas-billing-postgres-ci`):**
+  - Added signed webhook adapters & normalization in `backend/billing.py` for **Razorpay** (`X-Razorpay-Signature`), **Lemon Squeezy** (`X-Signature`), and **Paddle** (`Paddle-Signature: ts=...;h1=...`), plus validated HTTPS-only `INDEXLEAF_CHECKOUT_URL` and `INDEXLEAF_BILLING_PORTAL_URL` links on `/account/` and `/pricing/`.
+  - Added real **PostgreSQL 16** verification job (`verify-postgres`) to `.github/workflows/test.yml` installing `deploy/requirements.txt` and running `check`, `migrate`, and full `python run.py test`.
+  - Added `backend/test_saas_launch.py` and `docs/LAUNCH_CHECKLIST.md`.
+
+## Remaining founder actions to go live
+- [ ] Run local Windows smoke test (`python run.py migrate`, `test`, click through `/welcome/`, `/pricing/`, `/account/`, and **Reviews**).
+- [ ] Provision production hosting (Render/Railway + managed PostgreSQL with daily backups), Cloudflare R2 private bucket, SMTP email, and pick one live payment provider following `docs/LAUNCH_CHECKLIST.md`.
+- [ ] Legal review of draft `/terms/` and `/privacy/` templates + set `INDEXLEAF_CONTACT_EMAIL`.
 - [ ] **Phase C (post-launch):** Grounded citation-backed AI helpers, OCR for scanned PDFs, normalized review tables for >5,000 records, and shared team workspaces.

@@ -1,31 +1,31 @@
 """Public SaaS pages (welcome, pricing, legal) and signed-in account settings, export, and deletion."""
-import io
-import json
+import logging
 import zipfile
 from django.conf import settings
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
-from django.core.files.storage import default_storage
 from django.db import transaction
-from django.http import HttpResponse
-from django.shortcuts import redirect, render
+from django.http import FileResponse
+from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
+from rest_framework.exceptions import ValidationError
 from .accounts import is_email_verified
-from .billing import billing_summary
-from .models import Library, Paper, Review
+from .billing import billing_summary, checkout_url
+from .models import Library, PendingDocumentDeletion
+from .backups import BackupError, build_archive, restore_archive
+from .cleanup import schedule_removal
 from .plans import PLANS
 
 
 def _public_context(request):
-    live = bool(settings.BILLING_WEBHOOK_SECRET and settings.BILLING_PROVIDER != "preview")
-    raw_checkout = str(settings.CHECKOUT_URL or "").strip()
+    checkout = checkout_url()
     return {
         "plans": PLANS,
         "hosted": settings.HOSTED,
         "contact_email": settings.CONTACT_EMAIL,
-        "live_billing": live,
-        "checkout_url": raw_checkout if (live and raw_checkout.startswith("https://")) else "",
+        "live_billing": bool(checkout),
+        "checkout_url": checkout,
         "signed_in": request.user.is_authenticated,
     }
 
@@ -55,8 +55,8 @@ def privacy(request):
 @require_safe
 def account_settings(request):
     shelf = Library.objects.filter(owner=request.user).first()
-    paper_count = Paper.objects.filter(library=shelf).exclude(key__startswith="example-").count() if shelf else 0
-    review_count = Review.objects.filter(library=shelf).count() if shelf else 0
+    paper_count = shelf.papers.exclude(key__startswith="example-").count() if shelf else 0
+    review_count = shelf.reviews.count() if shelf else 0
     return render(request, "account_settings.html", {
         **_public_context(request),
         "user": request.user,
@@ -64,7 +64,6 @@ def account_settings(request):
         "billing": billing_summary(request.user),
         "paper_count": paper_count,
         "review_count": review_count,
-        "delete_error": "",
     })
 
 
@@ -72,82 +71,70 @@ def account_settings(request):
 @login_required
 @require_POST
 def account_export(request):
-    """Export all papers, notes, extracted text, projects, and reviews for the signed-in user."""
-    shelf = Library.objects.filter(owner=request.user).first()
-    papers = list(shelf.papers.order_by("id").values_list("details", flat=True)) if shelf else []
-    reviews = list(shelf.reviews.order_by("key")) if shelf else []
+    try:
+        archive = build_archive(request.user)
+    except BackupError as error:
+        return account_message(request, "Backup incomplete", str(error), 400)
+    except Exception as error:
+        logging.getLogger(__name__).warning("Export failed (%s)", type(error).__name__)
+        return account_message(request, "Backup incomplete",
+                               "Could not read all your files. Keep your account and retry later.", 503)
+    return FileResponse(archive, as_attachment=True, content_type="application/zip",
+                        filename="indexleaf-account-export.zip")
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        library_payload = {
-            "format": "Indexleaf-Account-Export-1",
-            "email": request.user.email,
-            "revision": shelf.revision if shelf else 0,
-            "settings": shelf.preferences if shelf else {},
-            "papers": papers,
-        }
-        archive.writestr("library.json", json.dumps(library_payload, indent=2, ensure_ascii=False))
-        for item in reviews:
-            review_payload = {
-                "format": "Indexleaf-Review-1",
-                "exportedFrom": request.user.email,
-                "review": item.data,
-            }
-            safe_key = "".join(ch for ch in item.key if ch.isalnum() or ch in ("-", "_"))[:60] or "review"
-            archive.writestr(f"reviews/{safe_key}.json", json.dumps(review_payload, indent=2, ensure_ascii=False))
-        archive.writestr(
-            "README.txt",
-            "Indexleaf Account Export\n"
-            "========================\n\n"
-            "- library.json: All paper metadata, notes, extracted text, collections, and saved comparisons.\n"
-            "- reviews/*.json: Individual systematic review backups (compatible with Reviews -> Restore backup).\n"
-            "- Original PDF binaries are kept separately and can be downloaded individually from each paper.\n",
-        )
 
-    response = HttpResponse(buf.getvalue(), content_type="application/zip")
-    response["Content-Disposition"] = 'attachment; filename="indexleaf-account-export.zip"'
-    return response
+def account_message(request, heading, message, status):
+    return render(request, "account_message.html", {
+        "title": heading, "heading": heading, "message": message, "error": status >= 400,
+        "action_url": "/account/" if status >= 400 else "/",
+        "action_label": "Account settings" if status >= 400 else "Open library",
+    }, status=status)
+
+
+@never_cache
+@login_required
+@require_POST
+def account_restore(request):
+    upload = request.FILES.get("archive")
+    if not upload:
+        return account_message(request, "Choose a backup", "Upload the complete account ZIP.", 400)
+    try:
+        restore_archive(request.user, upload)
+    except BackupError as error:
+        return account_message(request, "Restore cancelled", str(error), 400)
+    except (zipfile.BadZipFile, KeyError, ValueError, TypeError, AttributeError, ValidationError):
+        return account_message(request, "Invalid backup", "Check the archive and your plan limits. No changes were saved.", 400)
+    except Exception as error:
+        logging.getLogger(__name__).warning("Restore failed (%s)", type(error).__name__)
+        return account_message(request, "Restore failed", "No changes were saved. Try again later.", 503)
+    return account_message(request, "Library restored", "Your papers, PDFs, comparisons and reviews are ready.", 200)
 
 
 @never_cache
 @login_required
 @require_POST
 def account_delete(request):
-    """Permanently delete the signed-in user, their library, reviews, and stored PDFs after password check."""
-    password = request.POST.get("password", "")
     user = request.user
-    if not user.check_password(password):
-        shelf = Library.objects.filter(owner=user).first()
-        paper_count = Paper.objects.filter(library=shelf).exclude(key__startswith="example-").count() if shelf else 0
-        review_count = Review.objects.filter(library=shelf).count() if shelf else 0
-        return render(request, "account_settings.html", {
-            **_public_context(request),
-            "user": user,
-            "email_verified": is_email_verified(user),
-            "billing": billing_summary(user),
-            "paper_count": paper_count,
-            "review_count": review_count,
-            "delete_error": "Incorrect password. Your account was not deleted.",
-        }, status=400)
+    if not user.check_password(request.POST.get("password", "")):
+        return account_message(request, "Incorrect password", "Your account was not deleted.", 400)
 
-    shelf = Library.objects.filter(owner=user).first()
-    doc_names = list(
-        Paper.objects.filter(library=shelf).exclude(document="").values_list("document", flat=True)
-    ) if shelf else []
-
-    with transaction.atomic():
-        for name in doc_names:
-            if getattr(default_storage, "transactional", False):
-                default_storage.delete(name)
-            else:
-                transaction.on_commit(lambda key=name: default_storage.delete(key), robust=True)
-        user.delete()
+    try:
+        with transaction.atomic():
+            shelf = Library.objects.select_for_update().filter(owner=user).first()
+            names = list(shelf.papers.exclude(document="").values_list("document", flat=True)) if shelf else []
+            for name in names:
+                schedule_removal(name)
+            user.delete()
+    except Exception as error:
+        logging.getLogger(__name__).warning("Account closure failed (%s)", type(error).__name__)
+        return account_message(request, "Deletion failed", "Your account is still open. Try again later.", 503)
 
     logout(request)
+    pending = PendingDocumentDeletion.objects.filter(pk__in=names).exists()
     return render(request, "account_message.html", {
         "title": "Account deleted",
         "heading": "Your account has been deleted",
-        "message": "Your Indexleaf account, saved papers, reviews, and attached PDFs have been permanently removed.",
-        "action_url": "/welcome/",
-        "action_label": "Back to Indexleaf",
-    })
+        "message": ("Some PDFs are still pending removal. Their deletion requests have been saved."
+                    if pending else "Your library, reviews and attached PDFs have been removed."),
+        "action_url": "/", "action_label": "Back to Indexleaf",
+    }, status=202 if pending else 200)

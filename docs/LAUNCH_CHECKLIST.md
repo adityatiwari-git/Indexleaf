@@ -27,9 +27,10 @@ This checklist covers everything you (the solo founder) need to turn the verifie
 5. **Legal & trust final pass:**
    - Set `INDEXLEAF_CONTACT_EMAIL` to your real support inbox.
    - Review and replace the draft wording in `backend/templates/legal.html` (`/terms/` and `/privacy/`), including refund and tax policy.
-   - Remove the private signup gate (`INDEXLEAF_SIGNUP_CODE`) only after testing registration, verification, reset, checkout, cancel, export, and account deletion end-to-end.
+   - After end-to-end testing, set `INDEXLEAF_PUBLIC_SIGNUP=1` and remove `INDEXLEAF_SIGNUP_CODE` together for public registration. With neither value, the service starts with signup closed and existing accounts can log in. A configured code always requires an invitation.
 6. **Monitoring & backups:**
    - Add an uptime ping on `https://<your-domain>/healthz/` (must return `{"ready": true}`).
+   - Schedule `python run.py retry_pdf_deletions` against the same database and storage as the web process. Check its exit code and investigate recurring failures. Test an account ZIP restore before inviting real users.
    - Test restoring a PostgreSQL backup into a fresh database before inviting paying customers.
    - Before scaling beyond 1 worker, move rate-limiting cache to Redis.
 

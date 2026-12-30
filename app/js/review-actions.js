@@ -39,15 +39,36 @@ function resetTracker(state) {
   while (tracker.waiters.length) tracker.waiters.shift().resolve(false)
 }
 
+export function hasUnsavedReview(state) {
+  return Boolean(state.email && state.review && (state.revConflict ||
+    ["saving", "dirty", "error"].includes(state.revSaveStatus)))
+}
+
+// Let the writer finish every snapshot before dropping this review or switching views.
+export async function canLeaveReview(state, notify) {
+  if (!state.email || !state.review) return true
+  const reviewId = state.review.id
+  const tracker = getTracker(state)
+  while (tracker.draining && tracker.drainPromise) await tracker.drainPromise
+  if (state.review?.id !== reviewId) return false
+  if (!hasUnsavedReview(state)) return true
+  notify?.(state.revConflict ? "Copy your edits before reloading the review." : "Save failed. Retry before leaving this review.")
+  return false
+}
+
 function updateSavePill(state) {
   const pill = document.querySelector(".rev-save")
   if (!pill) return
+  pill.setAttribute?.("role", "status")
   if (state.revSaveStatus === "saving") {
     pill.className = "rev-save saving"
     pill.textContent = "Saving…"
   } else if (state.revSaveStatus === "error") {
     pill.className = "rev-save error"
-    pill.textContent = state.revConflict ? "Conflict · Not saved" : "Not saved · Retry"
+    pill.setAttribute?.("role", "alert")
+    pill.innerHTML = state.revConflict
+      ? 'Conflict · ' + button("rev-copy-unsaved", "Copy my JSON", "Download", "light") + button("rev-reload-one", "Reload", "RotateCcw", "light")
+      : 'Not saved · ' + button("rev-retry-save", "Retry", "RotateCcw", "light")
   } else {
     pill.className = "rev-save saved"
     pill.textContent = "Saved"
@@ -153,6 +174,9 @@ export async function persistReview(state, nextReview, { renderContent, notify, 
 export async function handleReviewAction(action, id, ctx) {
   const { state, render, renderContent, notify, report, showPlans, addPapersToLibrary } = ctx
   const save = (next, opts) => persistReview(state, next, { renderContent, notify, showPlans, ...opts })
+
+  if (["rev-back", "rev-open", "rev-demo", "rev-demo-reset", "rev-new-open", "rev-restore-open"].includes(action)
+      && !await canLeaveReview(state, notify)) return
 
   switch (action) {
     case "load-demo-guest": {
@@ -492,6 +516,7 @@ export async function handleReviewSubmit(form, ctx) {
         if (picked.length) rv = addSearchRun(rv, { source: `Collection: ${folderName}`, query: folderName, totalFound: picked.length, displayedCount: picked.length, importMethod: "library", papers: picked })
       }
       const res = await account.createReviewRemote(rv)
+      state.selected = []
       resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision

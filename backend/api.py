@@ -15,6 +15,7 @@ from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from . import discovery
+from .cleanup import schedule_removal
 from .models import Library, Paper
 from .plans import PLANS, plan_for
 
@@ -157,10 +158,7 @@ def apply_changes(shelf, data, files, plan):
                 save_preferences(shelf, data["settings"], plan)
 
             for old in obsolete:
-                if getattr(default_storage, "transactional", False):
-                    default_storage.delete(old)  # Part of this database transaction.
-                else:
-                    transaction.on_commit(lambda name=old: default_storage.delete(name), robust=True)
+                schedule_removal(old)
     except Exception:
         # File storage isn't rolled back by the database.
         for file in created:

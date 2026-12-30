@@ -66,6 +66,7 @@ urlpatterns = [
     path("privacy/", pages.privacy, name="privacy"),
     path("account/", pages.account_settings, name="account-settings"),
     path("account/export/", pages.account_export, name="account-export"),
+    path("account/restore/", pages.account_restore, name="account-restore"),
     path("account/delete/", pages.account_delete, name="account-delete"),
     path("healthz/", health),
     path("login/", never_cache(SignIn.as_view())),

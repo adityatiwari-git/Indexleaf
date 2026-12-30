@@ -11,7 +11,7 @@ import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
 import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
-import { handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
+import { canLeaveReview, hasUnsavedReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const access = JSON.parse($("#library-access").textContent)
@@ -89,8 +89,11 @@ function go(section = "all", folder = "") {
   clearTimeout(searchTimer)
   dialog.close()
   document.body.classList.remove("drawer")
+  // Keep the selection available to the New review dialog, even after a previous review.
+  const selected = section === "reviews" ? state.selected : []
+  if (selected.length) state.review = null
   Object.assign(state, {section, folder, search: "", status: "", limit: 48,
-    selected: [], selecting: false, phrase: "", pickerSearch: "", scope: ""})
+    selected, selecting: false, phrase: "", pickerSearch: "", scope: ""})
   if (section === "reviews" && !state.review) {
     render()
     loadReviewsList(state, renderContent, report)
@@ -357,6 +360,8 @@ async function act(action, id) {
   if (action === "load-demo-guest" || action.startsWith("rev-")) {
     return handleReviewAction(action, id, reviewCtx())
   }
+  if (state.section === "reviews" && ["all", "nav", "folder", "reload-library"].includes(action)
+      && !await canLeaveReview(state, notify)) return
   const p = getPaper(id)
   const settings = state.settings
   if (action.startsWith("page-")) return p && modal.textDialog(p, Number(action.slice(5)))
@@ -513,6 +518,10 @@ function search(input) {
     return
   }
   if (input.id !== "search") return
+  if (state.section === "reviews" && hasUnsavedReview(state)) {
+    input.value = ""
+    return notify("Finish saving your review before searching the library.")
+  }
   if (!librarySections.includes(state.section)) {
     state.section = "all"
     $("#sidebar").innerHTML = sidebar(state)
@@ -525,6 +534,14 @@ function search(input) {
 }
 
 function listen() {
+  window.addEventListener("beforeunload", event => {
+    const cell = document.activeElement
+    const editing = state.email && cell?.dataset.evRec && cell.value !== cell.defaultValue
+    if (editing || hasUnsavedReview(state)) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+  })
   document.addEventListener("click", event => {
     const control = event.target.closest("[data-do]")
     if (control) act(control.dataset.do, control.dataset.id).catch(report)
@@ -533,7 +550,14 @@ function listen() {
   dialog.addEventListener("close", () => { guestChoices = [] })
   dialog.addEventListener("cancel", event => { if (importing) event.preventDefault() })
   document.addEventListener("submit",event => {
-    if (event.target.id === "logout-form") return
+    if (event.target.id === "logout-form") {
+      if (hasUnsavedReview(state)) {
+        event.preventDefault()
+        const form = event.target
+        canLeaveReview(state, notify).then(ok => { if (ok) form.requestSubmit() }).catch(report)
+      }
+      return
+    }
     event.preventDefault()
     submit(event.target).catch(report)
   })

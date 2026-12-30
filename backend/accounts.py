@@ -1,4 +1,5 @@
 """Email sign-in, verification, and password reset using Django's validators, tokens, and CSRF forms."""
+import logging
 from django import forms
 from django.conf import settings
 from django.contrib.auth import get_user_model, login
@@ -52,12 +53,24 @@ def record_attempt(request, scope, window=300):
         cache.incr(key)
 
 
+def deliver(**message):
+    # An unavailable SMTP backend must not invalidate an already committed registration.
+    try:
+        if send_mail(**message):
+            return True
+    except Exception as error:
+        logging.getLogger(__name__).warning("Email delivery failed (%s)", type(error).__name__)
+        return False
+    logging.getLogger(__name__).warning("Email backend accepted no messages")
+    return False
+
+
 def send_verification_email(request, user):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     token = email_verification_tokens.make_token(user)
     path = reverse("verify-email-confirm", args=[uid, token])
     url = request.build_absolute_uri(path)
-    send_mail(
+    return deliver(
         subject="Verify your Indexleaf email",
         message=(
             "Welcome to Indexleaf.\n\n"
@@ -75,7 +88,7 @@ def send_password_reset_email(request, user):
     token = default_token_generator.make_token(user)
     path = reverse("password-reset-confirm", args=[uid, token])
     url = request.build_absolute_uri(path)
-    send_mail(
+    return deliver(
         subject="Reset your Indexleaf password",
         message=(
             "We received a request to reset the password for your Indexleaf account.\n\n"
@@ -185,6 +198,17 @@ class Register(AccountPage, FormView):
     form_class = RegisterForm
     extra_context = {"register": True}
 
+    def dispatch(self, request, *args, **kwargs):
+        if not settings.REGISTRATION_OPEN and not request.user.is_authenticated:
+            return render(request, "account_message.html", {
+                "title": "Registration closed",
+                "heading": "Registration is currently closed",
+                "message": "Existing accounts can still sign in.",
+                "action_url": "/login/",
+                "action_label": "Log in",
+            }, status=403)
+        return super().dispatch(request, *args, **kwargs)
+
     def form_valid(self, form):
         try:
             with transaction.atomic():
@@ -193,7 +217,16 @@ class Register(AccountPage, FormView):
         except IntegrityError:
             form.add_error("username", "This email is registered. Try logging in.")
             return self.form_invalid(form)
-        send_verification_email(self.request, user)
+        if not send_verification_email(self.request, user):
+            if not settings.REQUIRE_EMAIL_VERIFICATION:
+                login(self.request, user)
+            return render(self.request, "account_message.html", {
+                "title": "Account created",
+                "heading": "Your account was created",
+                "message": "We could not send the confirmation email. Try again with the same email address. You don’t need to register again.",
+                "action_url": reverse("verify-email-resend"),
+                "action_label": "Resend verification email",
+            })
         if settings.REQUIRE_EMAIL_VERIFICATION:
             return render(self.request, "account_message.html", {
                 "title": "Check your email",
@@ -264,7 +297,7 @@ class VerifyEmailResend(FormView):
         return render(self.request, "account_message.html", {
             "title": "Check your inbox",
             "heading": "Verification email sent if needed",
-            "message": "If that email belongs to an unverified account, a confirmation link is on its way.",
+            "message": "If your account still needs verification, check your inbox. Try again later if no message arrives.",
             "action_url": "/" if self.request.user.is_authenticated else "/login/",
             "action_label": "Back to Indexleaf" if self.request.user.is_authenticated else "Back to log in",
         })
@@ -306,7 +339,7 @@ class PasswordResetDonePage(View):
         return render(request, "account_message.html", {
             "title": "Check your email",
             "heading": "Reset link sent if account exists",
-            "message": "If an active Indexleaf account uses that email, we sent a password reset link valid for 1 hour.",
+            "message": "Check your inbox for a reset link. Links expire in one hour. If nothing arrives, try again later.",
             "action_url": "/login/",
             "action_label": "Back to log in",
         })

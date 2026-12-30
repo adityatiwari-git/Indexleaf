@@ -15,7 +15,8 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `DJANGO_SETTINGS_MODULE` | Set to `backend.hosted` for every management command and worker in the preview. |
 | `DATABASE_URL` | A private PostgreSQL connection URL. Use the internal address for services in the same region. |
 | `INDEXLEAF_SECRET_KEY` | A stable, unique random value of at least 50 characters. Leave it in the host's secret store. |
-| `INDEXLEAF_SIGNUP_CODE` | A separate private code of at least 12 characters, required at registration. Rotating it leaves existing accounts intact. |
+| `INDEXLEAF_SIGNUP_CODE` | A private invitation of at least 12 characters. A configured code takes precedence over public signup. |
+| `INDEXLEAF_PUBLIC_SIGNUP` | With the invitation removed, set to `1` to open registration. Leave both unset to allow existing logins only. |
 | `INDEXLEAF_HOST` | Exact hostname, without a scheme, path, port or wildcard. Defaults to `RENDER_EXTERNAL_HOSTNAME` on Render. |
 | `PORT` | HTTP port assigned by the platform. |
 | `EMAIL_HOST` | Optional SMTP host (Resend, Brevo, Postmark, SES). Omit to log email links to the server console. |
@@ -34,6 +35,14 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `INDEXLEAF_CONTACT_EMAIL` | Optional project contact email shown on legal pages and sent to NCBI/Crossref during online search. |
 
 The host must terminate HTTPS and replace the forwarded protocol header. Keep the worker behind that proxy. Do not expose a gunicorn worker directly. Never put real secrets in this repository.
+
+## Storage and subscription checks
+
+Run `python run.py migrate` before starting the updated service. Migration 0006 creates a queue of pending PDF deletions and records the latest subscription event time.
+
+For external file storage, schedule `python run.py retry_pdf_deletions` with the web service settings. A failed deletion keeps the opaque file key for retry and returns a pending notice. The command exits with an error while any retries fail. Database-backed PDFs are deleted in the same transaction as their references.
+
+Before opening checkout, test activation, pausing, cancellation, expiry and delayed events in the chosen provider’s sandbox. An HTTPS checkout URL, configured provider and webhook secret are required for the open banner. The app checks recorded period end dates on access. Investigate missing renewal events before the current period ends.
 
 ## Online search in a preview
 

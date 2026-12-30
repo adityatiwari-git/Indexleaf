@@ -53,7 +53,16 @@ Guest notes and collection changes survive a reload in the same tab. After the t
 
 The standard launcher runs on this computer. Only **Find papers** needs an online database. Signed-in sessions on the same server share a single account library. Indexleaf checks for changes when you return to a tab and every 45 seconds while a signed-in tab is visible. If another session has saved changes, copy any unsaved text and choose **Reload library**. A stale save cannot overwrite newer work.
 
-A [separate deployment guide](deploy/README.md) describes the optional invitation-only PostgreSQL preview. Your local data stays on this computer unless you deliberately transfer it. Shared workspaces, email verification and email recovery are future work. A trusted operator who controls this computer can reset a local password with `python run.py changepassword reader@example.org` in the project environment, substituting the account's email. Keep the development server on your own machine.
+A [separate deployment guide](deploy/README.md) describes the optional invitation-only PostgreSQL preview. Your local data stays on this computer unless you deliberately transfer it. The local server prints email verification and password reset links in the terminal. Hosted deployments can send them through SMTP. A trusted operator who controls this computer can reset a local password with `python run.py changepassword reader@example.org` in the project environment, substituting the account's email. Keep the development server on your own machine.
+
+## Back up and restore your research
+
+1. Sign in and open **Plans and usage → Account settings → Back up your research**.
+2. Keep the ZIP private. It contains the original PDFs, library records, extracted text, notes, collections, comparison projects and reviews. Account credentials and payment details stay separate.
+3. To check a backup, open **Restore backup** in an empty account with sufficient plan limits. The restore replaces the built-in sample library and settings. It preserves the links between papers, studies, decisions and evidence.
+4. Check the restored PDFs and reviews before deleting any account. Older ZIP exports only contain metadata and review JSON. Import those files separately and attach the originals again.
+
+While editing evidence, wait for **Saved**. If a request fails, the workspace keeps your changes open. Click **Retry** after reconnecting. A search with incomplete imports stays marked partial. An empty review remains a draft. A fully screened review can end with zero eligible studies.
 
 ## Find a paper online
 

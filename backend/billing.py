@@ -5,18 +5,22 @@ import json
 from datetime import datetime, timezone as dt_timezone
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
+from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
+from django.utils import timezone
 from django.http import JsonResponse
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from .models import BillingEvent, Subscription
-from .plans import PLANS, PRO_GROUP, plan_for
+from .plans import PLANS, PRO_GROUP, plan_for, subscription_active
 
 SIGNATURE_HEADER = "HTTP_X_INDEXLEAF_SIGNATURE"
-VALID_PLANS = tuple(PLANS.keys())
 VALID_EVENTS = {
     "subscription.activated",
+    "subscription.pending",
+    "subscription.paused",
     "subscription.updated",
     "subscription.past_due",
     "subscription.canceled",
@@ -25,7 +29,18 @@ VALID_EVENTS = {
 
 def _safe_https_url(value):
     clean = str(value or "").strip()
-    return clean if clean.startswith("https://") else ""
+    try:
+        URLValidator(schemes=["https"])(clean)
+    except ValidationError:
+        return ""
+    return clean
+
+
+def checkout_url():
+    if not settings.BILLING_WEBHOOK_SECRET or settings.BILLING_PROVIDER not in (
+            "razorpay", "lemonsqueezy", "paddle", "custom"):
+        return ""
+    return _safe_https_url(settings.CHECKOUT_URL)
 
 
 def compute_signature(secret, raw_body):
@@ -71,21 +86,22 @@ def _verify_provider_signature(provider, request, raw_body, secret):
 def _parse_iso(value):
     if value is None or value == "":
         return None
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value, tz=dt_timezone.utc)
     try:
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(value, tz=dt_timezone.utc)
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_timezone.utc)
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
 def _normalize_razorpay(payload, request):
     raw_event = str(payload.get("event") or "").strip().lower()
     mapping = {
-        "subscription.authenticated": "subscription.updated",
+        "subscription.authenticated": "subscription.pending",
+        "subscription.paused": "subscription.paused",
         "subscription.activated": "subscription.activated",
-        "subscription.charged": "subscription.updated",
+        "subscription.charged": "subscription.activated",
         "subscription.updated": "subscription.updated",
         "subscription.resumed": "subscription.activated",
         "subscription.pending": "subscription.past_due",
@@ -106,6 +122,8 @@ def _normalize_razorpay(payload, request):
     ).strip()[:120]
     return {
         "provider": "razorpay",
+        "occurred_at": payload.get("created_at"),
+        "raw_status": sub.get("status"),
         "event_id": event_id,
         "event_type": event_type,
         "user_email": email,
@@ -126,6 +144,8 @@ def _normalize_lemonsqueezy(payload):
         "subscription_resumed": "subscription.activated",
         "subscription_past_due": "subscription.past_due",
         "subscription_unpaid": "subscription.past_due",
+        "subscription_paused": "subscription.paused",
+        "subscription_unpaused": "subscription.activated",
         "subscription_cancelled": "subscription.canceled",
         "subscription_expired": "subscription.canceled",
     }
@@ -141,6 +161,9 @@ def _normalize_lemonsqueezy(payload):
     ).strip()[:120]
     return {
         "provider": "lemonsqueezy",
+        "occurred_at": attrs.get("updated_at"),
+        "raw_status": attrs.get("status"),
+        "grace_end": attrs.get("ends_at") if raw_event != "subscription_expired" else None,
         "event_id": event_id,
         "event_type": event_type,
         "user_email": email,
@@ -160,7 +183,7 @@ def _normalize_paddle(payload):
         "subscription.updated": "subscription.updated",
         "subscription.resumed": "subscription.activated",
         "subscription.past_due": "subscription.past_due",
-        "subscription.paused": "subscription.canceled",
+        "subscription.paused": "subscription.paused",
         "subscription.canceled": "subscription.canceled",
     }
     event_type = mapping.get(raw_event, "")
@@ -171,13 +194,15 @@ def _normalize_paddle(payload):
     scheduled = data.get("scheduled_change") or {}
     return {
         "provider": "paddle",
+        "occurred_at": payload.get("occurred_at"),
+        "raw_status": data.get("status"),
         "event_id": str(payload.get("event_id") or "").strip()[:120],
         "event_type": event_type,
         "user_email": email,
         "customer_id": str(data.get("customer_id") or "")[:120],
         "subscription_id": str(data.get("id") or "")[:120],
         "plan": str(custom.get("plan") or "pro").strip().lower(),
-        "current_period_end": period.get("ends_at"),
+        "current_period_end": period.get("ends_at") or scheduled.get("effective_at"),
         "cancel_at_period_end": scheduled.get("action") == "cancel",
     }
 
@@ -190,6 +215,8 @@ def normalize_webhook_payload(provider, payload, request):
     if provider == "paddle":
         return _normalize_paddle(payload)
     return {
+        "occurred_at": payload.get("occurred_at"),
+        "raw_status": payload.get("status"),
         "provider": str(payload.get("provider") or provider or "external").strip()[:40],
         "event_id": str(payload.get("event_id") or "").strip()[:120],
         "event_type": str(payload.get("event_type") or "").strip()[:80],
@@ -205,19 +232,22 @@ def normalize_webhook_payload(provider, payload, request):
 def billing_summary(user):
     plan_key = plan_for(user)
     sub = Subscription.objects.filter(user=user).first()
-    group_preview = user.groups.filter(name=PRO_GROUP).exists() and not (sub and sub.status == "active" and sub.plan == "pro")
-    live = bool(settings.BILLING_WEBHOOK_SECRET and settings.BILLING_PROVIDER != "preview")
+    group_preview = user.groups.filter(name=PRO_GROUP).exists() and not (subscription_active(sub) and sub.plan == "pro")
+    status = sub.status if sub else "free"
+    if status == "active" and not subscription_active(sub):
+        status = "expired"
+    checkout = checkout_url()
     return {
         "planKey": plan_key,
         "plan": PLANS[plan_key],
         "provider": sub.provider if sub else settings.BILLING_PROVIDER,
-        "status": sub.status if sub else ("preview" if group_preview else "free"),
+        "status": "preview" if group_preview else status,
         "groupPreview": group_preview,
         "currentPeriodEnd": sub.current_period_end if sub else None,
         "cancelAtPeriodEnd": bool(sub and sub.cancel_at_period_end),
-        "liveBillingEnabled": live,
-        "checkoutUrl": _safe_https_url(settings.CHECKOUT_URL) if live else "",
-        "portalUrl": _safe_https_url(settings.BILLING_PORTAL_URL) if live else "",
+        "liveBillingEnabled": bool(checkout),
+        "checkoutUrl": checkout,
+        "portalUrl": _safe_https_url(settings.BILLING_PORTAL_URL) if settings.BILLING_PROVIDER != "preview" else "",
     }
 
 
@@ -244,51 +274,106 @@ def billing_webhook(request):
     if not isinstance(payload, dict):
         return JsonResponse({"detail": "Webhook payload must be a JSON object."}, status=400)
 
-    event = normalize_webhook_payload(provider, payload, request)
-    event_id = event["event_id"]
-    event_type = event["event_type"]
+    try:
+        event = normalize_webhook_payload(provider, payload, request)
+    except (TypeError, AttributeError, ValueError):
+        return JsonResponse({"detail": "Invalid provider event."}, status=400)
+    if not event["event_id"] or event["event_type"] not in VALID_EVENTS:
+        return JsonResponse({"detail": "Missing event ID or unsupported event."}, status=400)
+    event_time = _parse_iso(event.get("occurred_at"))
+    if event.get("occurred_at") and not event_time:
+        return JsonResponse({"detail": "Invalid event time."}, status=400)
+    if event["current_period_end"] and not _parse_iso(event["current_period_end"]):
+        return JsonResponse({"detail": "Invalid subscription period."}, status=400)
+    return apply_event(event, event_time)
+
+
+def subscription_state(event, previous):
+    """Distinguish a cancellation request from the date access actually ends."""
+    kind = event["event_type"]
+    raw = str(event.get("raw_status") or "").lower()
+    end = _parse_iso(event["current_period_end"])
+    scheduled = event["cancel_at_period_end"]
+    if kind == "subscription.canceled" or (kind == "subscription.updated" and raw in {
+            "canceled", "cancelled", "expired", "completed"}):
+        grace = _parse_iso(event.get("grace_end"))
+        if grace and grace > timezone.now() and raw != "expired":
+            return "active", grace, True
+        return "canceled", end, False
+    if kind == "subscription.pending":
+        return "pending", end, False
+    if kind == "subscription.paused":
+        return "paused", end, False
+    if kind == "subscription.past_due":
+        return "past_due", end, False
+
+    if raw in {"pending", "halted", "past_due", "unpaid"}:
+        return "past_due", end, False
+    if raw == "paused":
+        return "paused", end, False
+    if raw and raw not in {"active", "trialing", "on_trial"}:
+        return "pending", end, False
+    if kind == "subscription.updated" and not raw:
+        # A generic metadata update without status is not evidence of a new payment.
+        if previous:
+            return previous.status, end or previous.current_period_end, scheduled or previous.cancel_at_period_end
+        return "pending", end, scheduled
+    if event["provider"] == "lemonsqueezy" and scheduled:
+        end = _parse_iso(event.get("grace_end")) or end
+    return "active", end or (previous and previous.current_period_end), scheduled
+
+
+@transaction.atomic
+def apply_event(event, event_time):
+    provider = event["provider"]
+    key = event["subscription_id"]
+    # Renewals may omit checkout metadata. Prefer the already linked subscription.
+    linked = Subscription.objects.filter(provider=provider, subscription_id=key).first() if key else None
     email = event["user_email"]
-    if not event_id or event_type not in VALID_EVENTS or not email:
-        return JsonResponse({"detail": "Missing required webhook fields."}, status=400)
+    if not linked and not email:
+        return JsonResponse({"detail": "Missing subscriber."}, status=400)
+    users = get_user_model().objects.select_for_update()
+    user = users.filter(pk=linked.user_id).first() if linked else users.filter(username=email).first()
+    if not user:
+        return JsonResponse({"ok": True, "ignored": "unknown_user"})
 
-    User = get_user_model()
-    with transaction.atomic():
-        try:
-            BillingEvent.objects.create(provider=event["provider"], event_id=event_id, event_type=event_type)
-        except IntegrityError:
-            return JsonResponse({"ok": True, "duplicate": True})
+    _, created = BillingEvent.objects.get_or_create(
+        event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
+    )
+    if not created:
+        return JsonResponse({"ok": True, "duplicate": True})
 
-        user = User.objects.filter(username=email).first()
-        if not user:
-            return JsonResponse({"ok": True, "ignored": "unknown_user"})
+    previous = Subscription.objects.select_for_update().filter(user=user).first()
+    if previous:
+        last = previous.last_event_at
+        if last and (not event_time or event_time < last):
+            return JsonResponse({"ok": True, "ignored": "stale"})
+        if previous.provider != provider or (key and previous.subscription_id and previous.subscription_id != key):
+            if event["event_type"] != "subscription.activated":
+                return JsonResponse({"ok": True, "ignored": "unrelated_subscription"})
+            previous = None
 
-        requested_plan = event["plan"]
-        if requested_plan not in VALID_PLANS or requested_plan == "guest":
-            requested_plan = "free"
+    status, end, scheduled = subscription_state(event, previous)
+    # Razorpay can deliver authentication and activation with the same second timestamp.
+    if previous and status == "pending" and previous.status == "active" and event["event_type"] == "subscription.pending":
+        return JsonResponse({"ok": True, "ignored": "already_active"})
+    if previous and previous.status == "canceled" and status == "active":
+        if (previous.last_event_at and previous.last_event_at == event_time) or (
+                not event_time and event["event_type"] == "subscription.updated"):
+            return JsonResponse({"ok": True, "ignored": "stale"})
 
-        if event_type == "subscription.canceled":
-            status = "canceled"
-            plan = "free"
-            cancel_at_end = False
-        elif event_type == "subscription.past_due":
-            status = "past_due"
-            plan = requested_plan
-            cancel_at_end = event["cancel_at_period_end"]
-        else:
-            status = "active"
-            plan = requested_plan
-            cancel_at_end = event["cancel_at_period_end"]
-
-        Subscription.objects.update_or_create(
-            user=user,
-            defaults={
-                "provider": event["provider"],
-                "customer_id": event["customer_id"],
-                "subscription_id": event["subscription_id"],
-                "plan": plan,
-                "status": status,
-                "current_period_end": _parse_iso(event["current_period_end"]),
-                "cancel_at_period_end": cancel_at_end,
-            },
-        )
-    return JsonResponse({"ok": True, "event_type": event_type})
+    plan = event["plan"] if event["plan"] in ("free", "pro") else "free"
+    Subscription.objects.update_or_create(
+        user=user,
+        defaults={
+            "provider": provider,
+            "customer_id": event["customer_id"] or (previous.customer_id if previous else ""),
+            "subscription_id": key or (previous.subscription_id if previous else ""),
+            "plan": "free" if status == "canceled" else plan,
+            "status": status,
+            "current_period_end": end,
+            "cancel_at_period_end": scheduled,
+            "last_event_at": event_time,
+        },
+    )
+    return JsonResponse({"ok": True, "event_type": event["event_type"]})

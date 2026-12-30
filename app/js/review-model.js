@@ -150,13 +150,17 @@ function makeRecordFromInput(paper, searchId, sourceLabel) {
   }
 }
 
+// Recompute from counts so backups created before selective import was tracked stay honest.
+export function partialSearch(run) {
+  const { totalFound, displayedCount, importedCount } = run
+  return run.partial === true || !Number.isInteger(totalFound) || totalFound < 0 ||
+    displayedCount !== totalFound || importedCount !== totalFound
+}
+
 export function addSearchRun(review, {
   source, query, filters = "", totalFound = null, displayedCount = null,
   importedCount = 0, importMethod = "online", notes = "", papers = [], at = nowIso(), id = uid("srch")
 }) {
-  const isComplete = totalFound !== null && displayedCount !== null
-    ? displayedCount >= totalFound
-    : false
   const entry = {
     id,
     source: String(source || "Manual").trim(),
@@ -167,9 +171,9 @@ export function addSearchRun(review, {
     displayedCount: Number.isInteger(displayedCount) && displayedCount >= 0 ? displayedCount : null,
     importedCount: papers.length || Math.max(0, Number(importedCount) || 0),
     importMethod, // "online", "file", "library", "manual"
-    partial: !isComplete,
     notes: String(notes || "").trim()
   }
+  entry.partial = partialSearch(entry)
   const occurrences = [...review.occurrences]
   const records = [...review.records]
   for (const paper of papers) {
@@ -623,14 +627,14 @@ export function computeFlow(review) {
   if (ftAssessed.length !== includedReports.length + ftExcluded.length + ftUnsure.length + ftPending.length) {
     warnings.push("Full-text eligibility totals do not balance.")
   }
-  if (review.searches.some(s => s.partial)) {
-    warnings.push("One or more saved searches are partial or have unknown provider totals.")
+  if (review.searches.some(partialSearch)) {
+    warnings.push("Some searches have missing results, selective imports or unknown totals.")
   }
   if (flaggedCount) {
     warnings.push(`${flaggedCount} ${flaggedCount === 1 ? "decision needs" : "decisions need"} reconsideration after recent changes.`)
   }
-  if (!includedReports.length && screenedQueue.length) {
-    warnings.push("Draft: no included reports yet.")
+  if (!identified) {
+    warnings.push("Add records before completing this review.")
   }
 
   const isDraft = warnings.length > 0 || taPending.length > 0 || taUnsure.length > 0 ||
@@ -832,7 +836,7 @@ export function exportSearchesCsv(review) {
   const rows = review.searches.map(s => [
     s.id, s.source, s.query, s.filters, s.at,
     s.totalFound ?? "Unknown", s.displayedCount ?? "Unknown", s.importedCount, s.importMethod,
-    s.partial ? "Yes (partial/unknown)" : "No", s.notes
+    partialSearch(s) ? "Yes (partial/unknown)" : "No", s.notes
   ])
   return csvString(headers, rows)
 }

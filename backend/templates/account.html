@@ -16,7 +16,7 @@
       <div class="auth-body">
         <h1>{% if heading %}{{ heading }}{% elif register %}Create an account{% else %}Welcome back{% endif %}</h1>
         <p>{% if subtitle %}{{ subtitle }}{% elif register %}Keep 30 papers, compare 4 at once and save projects.{% else %}Log in to your research library.{% endif %}</p>
-        {% if hosted %}<small class="guest-copy-hint">Private test server. Use practice papers only. Account data and PDFs are stored on the server.</small>{% endif %}
+        {% if hosted %}<small class="guest-copy-hint">{% if form.invitation %}Private preview. Use practice papers only. {% endif %}Account data and PDFs are stored on the server.</small>{% endif %}
         {% if limited %}
           <p class="auth-error" role="alert">Too many attempts. Try again in five minutes.</p>
         {% else %}

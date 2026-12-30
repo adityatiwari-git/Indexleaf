@@ -61,6 +61,8 @@ class Subscription(models.Model):
     STATUS_CHOICES = [
         ("preview", "Preview"),
         ("active", "Active"),
+        ("pending", "Pending"),
+        ("paused", "Paused"),
         ("past_due", "Past due"),
         ("canceled", "Canceled"),
     ]
@@ -72,6 +74,7 @@ class Subscription(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="preview")
     current_period_end = models.DateTimeField(null=True, blank=True)
     cancel_at_period_end = models.BooleanField(default=False)
+    last_event_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
 
@@ -81,3 +84,9 @@ class BillingEvent(models.Model):
     event_id = models.CharField(max_length=120, unique=True)
     event_type = models.CharField(max_length=80)
     received_at = models.DateTimeField(auto_now_add=True)
+
+
+class PendingDocumentDeletion(models.Model):
+    """Keep only an opaque storage key until the external store confirms removal."""
+    name = models.CharField(max_length=100, primary_key=True)
+    requested_at = models.DateTimeField(auto_now_add=True)

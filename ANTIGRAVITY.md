@@ -1,6 +1,6 @@
 # My first session with Indexleaf
 
-Open the folder that contains `app/`, `tests/` and `run.py`. Run `python run.py`. If you want to study the code first, put this in Antigravity.
+Open the folder that contains `app/`, `backend/`, `tests/` and `run.py`. On Windows, double-click `Start-Indexleaf.bat`. For other systems, follow [the setup steps](README.md). If you want to study the code first, put this in Antigravity.
 
 ```text
 I’m studying this project so I can explain each decision myself.
@@ -31,13 +31,25 @@ You should get one match, `pageIndex` equal to 1, the label `Page 2` and the wor
 | What I click | First function to read | What happens next |
 | --- | --- | --- |
 | Add papers | `importFiles` in `main.js` | `readBatch` in `imports.js` reads one file at a time. `readPdf` in `pdf.js` extracts one string per page. `parseReferences` in `references.js` handles citation files. |
-| Save notes | `submit` in `main.js` | `update` saves the paper. `save` in `storage.js` writes to the browser. A note edit leaves the PDF untouched. |
+| Register | `Register.form_valid` in `backend/accounts.py` | Django creates the user, starts a session and redirects to the library. |
+| Log in | `SignInForm` in `backend/accounts.py` | Django checks the email and password. The library page gets the signed-in account from the session. |
+| Save notes | `submit` in `main.js` | `update` saves via `storage.js` for a guest or `account.js` for a signed-in reader. A note edit leaves the PDF untouched. |
 | Search the library | `filterPapers` in `analysis.js` | Checks citation fields and notes. `collectionPage` in `library.js` draws the matching cards. |
 | Compare | `comparePage` in `tools.js` | Each paper gets a column. `findInText` provides the excerpts. `evidence` draws the page links. |
 | Duplicates | `duplicates` in `analysis.js` | A map records earlier papers with the same key. Each matching pair gets one entry and a list of reasons. |
 | Export | `writeExport` in `main.js` | `toCsv` or `toRis` prepares the text. `download` in `ui.js` saves it locally. |
 
 All JavaScript names in the table refer to `app/js/`. Start with the short files. `main.js` connects the buttons to functions. `dialogs.js` builds the forms. `samples.js` holds the sample citations. `app/index.html` is the page frame. `app/style/library.css` controls the library and `work.css` controls the tools and dialogs. You can skip the third-party PDF reader internals.
+
+## How does the app know which papers are mine?
+
+Open `backend/api.py` and look at `library`. Find where Django uses `request.user`. Trace the GET request back through `openLibrary` in `app/js/account.js`. Then find the test in `backend/tests.py` where two accounts save papers with the same key. Predict which PDF the second account can open before running the test.
+
+On Windows, run this from the project folder after starting the app once.
+
+```powershell
+.\.venv\Scripts\python.exe run.py test backend.tests.Libraries
+```
 
 ## One change worth making yourself
 

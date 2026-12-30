@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% if register %}Register{% else %}Log in{% endif %} · Indexleaf</title>
+  <link rel="icon" href="/icons/leaf.svg">
+  <link rel="stylesheet" href="/style/library.css">
+  <link rel="stylesheet" href="/style/accounts.css">
+</head>
+<body class="auth-page">
+  <main class="auth-panel">
+    <a class="brand" href="/"><img src="/icons/leaf.svg" alt="">Indexleaf</a>
+    <section class="auth-card">
+      <div class="cover" aria-hidden="true"><i style="--x:{% if register %}1{% else %}0{% endif %};--y:{% if register %}1{% else %}0{% endif %}"></i></div>
+      <div class="auth-body">
+        <h1>{% if register %}Create an account{% else %}Welcome back{% endif %}</h1>
+        <p>{% if register %}Your library starts empty on this computer. Guest papers stay in this browser.{% else %}Log in to your library on this computer.{% endif %}</p>
+        {% if limited %}
+          <p class="auth-error" role="alert">Too many attempts. Try again in five minutes.</p>
+        {% else %}
+          <form method="post">
+            {% csrf_token %}
+            {% for error in form.non_field_errors %}<p class="auth-error" role="alert">{{ error }}</p>{% endfor %}
+            {% for field in form %}
+              <div class="entry">
+                {{ field.label_tag }}
+                <div class="input-line">
+                  {{ field }}
+                  {% if field.field.widget.input_type == "password" %}
+                    <button type="button" class="reveal" aria-controls="{{ field.id_for_label }}" aria-label="Show {{ field.label|lower }}">Show</button>
+                  {% endif %}
+                </div>
+                {% if field.name == "password1" %}<small>Use at least 10 characters. Avoid common passwords.</small>{% endif %}
+                {% for error in field.errors %}<p class="auth-error" role="alert">{{ error }}</p>{% endfor %}
+              </div>
+            {% endfor %}
+            <button class="primary btn" type="submit">{% if register %}Create account{% else %}Log in{% endif %}</button>
+          </form>
+        {% endif %}
+        <p class="alternate">
+        {% if register %}Already registered? <a href="/login/">Log in</a>
+        {% else %}New to Indexleaf? <a href="/register/">Create an account</a>{% endif %}
+        </p>
+      </div>
+    </section>
+    <a class="guest" href="/">← Back to guest library</a>
+  </main>
+  <script>
+    for (const button of document.querySelectorAll(".reveal")) {
+      const field = document.getElementById(button.getAttribute("aria-controls"))
+      const label = button.getAttribute("aria-label").slice(5)
+      button.onclick = () => {
+        field.type = field.type === "password" ? "text" : "password"
+        button.textContent = field.type === "password" ? "Show" : "Hide"
+        button.setAttribute("aria-label", button.textContent + " " + label)
+      }
+    }
+  </script>
+</body>
+</html>

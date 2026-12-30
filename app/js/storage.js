@@ -1,5 +1,12 @@
 import { examples } from "./samples.js"
 
+export function sampleLibrary(sample = true) {
+  const papers = examples()
+  const sampleFolders = [...new Set(papers.map(paper => paper.folder))]
+  const settings = {sample, view:"grid", myFolders:[], sampleFolders, ignored:[]}
+  return {settings, papers}
+}
+
 // Files are stored separately so that editing a note never rewrites the PDF.
 let db
 export async function openLibrary() {
@@ -13,13 +20,9 @@ export async function openLibrary() {
   })
   const settings = await read("settings", "preferences")
   if (!settings) {
-    const data = examples()
-    const initial = {
-      sample: true, view: "grid", myFolders: [],
-      sampleFolders: [...new Set(data.map(paper => paper.folder))], ignored: []
-    }
-    await save({ papers: data, settings: initial })
-    return { settings: initial, papers: data }
+    const initial = sampleLibrary()
+    await save(initial)
+    return initial
   }
   return { settings, papers: await read("papers") }
 }

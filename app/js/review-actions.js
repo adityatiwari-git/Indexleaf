@@ -6,29 +6,52 @@ import {
   addCustomField, addSearchRun, confirmDuplicate, createExampleReview, createReview,
   decideFullText, decideTitleAbstract, exportEvidenceCsv, exportReviewBackup,
   exportScreeningCsv, exportSearchesCsv, findReviewDuplicates, linkReportsToStudy,
-  prismaFlowSvg, prismaFlowText, restoreReviewBackup, saveEvidence, setRetrievalStatus,
-  undoDuplicate, undoLastDecision, unlinkReportFromStudy, updateCriteria
+  prismaFlowSvg, prismaFlowText, restoreReviewBackup, saveEvidence, screeningQueue,
+  setRetrievalStatus, undoDuplicate, undoLastDecision, unlinkReportFromStudy, updateCriteria
 } from "./review-model.js"
 import { newReviewDialog } from "./reviews.js"
 import * as modal from "./dialogs.js"
 import { folders, active } from "./library.js"
 import { connectSearch, searchForm } from "./discovery.js"
 
-function currentScreeningQueue(state) {
-  const rv = state.review
-  if (!rv) return []
-  const stage = state.revStage || "ta"
-  const filter = state.revFilter || "pending"
-  return rv.records.filter(r => !r.duplicateOf && !r.otherRemoved)
-    .filter(r => stage === "ta" ? true : r.taDecision === "include")
-    .filter(r => {
-      if (filter === "all") return true
-      if (filter === "flagged") return !!r.reviewFlag
-      if (stage === "ta") return filter === "pending" ? (!r.taDecision || r.taDecision === "unsure") : r.taDecision === filter
-      if (filter === "pending") return !r.ftDecision || r.ftDecision === "unsure"
-      if (filter === "unavailable") return r.retrievalStatus === "unavailable"
-      return r.ftDecision === filter
-    })
+// Per-review save sequencer keyed by state so rapid edits never submit stale revisions
+// and earlier responses never overwrite newer local changes.
+const saveTrackers = new WeakMap()
+
+function getTracker(state) {
+  let tracker = saveTrackers.get(state)
+  if (!tracker) {
+    tracker = { generation: 0, localSeq: 0, sentSeq: 0, latest: null, latestSeq: 0, draining: false, drainPromise: null, waiters: [] }
+    saveTrackers.set(state, tracker)
+  }
+  return tracker
+}
+
+function resetTracker(state) {
+  const tracker = getTracker(state)
+  tracker.generation += 1
+  tracker.localSeq = 0
+  tracker.sentSeq = 0
+  tracker.latest = null
+  tracker.latestSeq = 0
+  tracker.draining = false
+  tracker.drainPromise = null
+  while (tracker.waiters.length) tracker.waiters.shift().resolve(false)
+}
+
+function updateSavePill(state) {
+  const pill = document.querySelector(".rev-save")
+  if (!pill) return
+  if (state.revSaveStatus === "saving") {
+    pill.className = "rev-save saving"
+    pill.textContent = "Saving…"
+  } else if (state.revSaveStatus === "error") {
+    pill.className = "rev-save error"
+    pill.textContent = state.revConflict ? "Conflict · Not saved" : "Not saved · Retry"
+  } else {
+    pill.className = "rev-save saved"
+    pill.textContent = "Saved"
+  }
 }
 
 export async function loadReviewsList(state, renderContent, report) {
@@ -45,42 +68,86 @@ export async function loadReviewsList(state, renderContent, report) {
 }
 
 export async function persistReview(state, nextReview, { renderContent, notify, showPlans, quiet = false } = {}) {
+  const tracker = getTracker(state)
   state.review = nextReview
   if (!state.email) {
     // Guest preview mode stays in memory for this tab only.
     state.revSaveStatus = "saved"
+    updateSavePill(state)
     if (!quiet) renderContent()
     return true
   }
   if (state.revConflict) {
     state.revSaveStatus = "error"
+    updateSavePill(state)
     if (!quiet) renderContent()
     return false
   }
+  const mySeq = ++tracker.localSeq
+  tracker.latest = nextReview
+  tracker.latestSeq = mySeq
   state.revSaveStatus = "saving"
+  updateSavePill(state)
   if (!quiet) renderContent()
-  try {
-    const res = await account.saveReviewRemote(nextReview.id, nextReview, state.revRevision || 0)
-    state.review = res.review
-    state.revRevision = res.revision
-    state.revSaveStatus = "saved"
-    state.revConflict = false
-    if (!quiet) renderContent()
-    return true
-  } catch (error) {
-    if (error.status === 409) {
-      state.revConflict = true
-      state.revSaveStatus = "error"
-      notify?.("Conflict: another tab saved this review. Your edits were kept.")
-    } else if (error.code === "paper_limit") {
-      showPlans?.(error.message)
-    } else {
-      state.revSaveStatus = "error"
-      notify?.(error.message || "Could not save review. Click Retry.")
-    }
-    if (!quiet) renderContent()
-    return false
+
+  const waiterPromise = new Promise(resolve => tracker.waiters.push({ seq: mySeq, resolve }))
+
+  if (!tracker.draining) {
+    tracker.draining = true
+    const gen = tracker.generation
+    tracker.drainPromise = (async () => {
+      try {
+        while (tracker.sentSeq < tracker.latestSeq && tracker.generation === gen && !state.revConflict) {
+          const snapshot = tracker.latest
+          const sendingSeq = tracker.latestSeq
+          const sendingId = snapshot.id
+          try {
+            const res = await account.saveReviewRemote(sendingId, snapshot, state.revRevision || 0)
+            // Ignore late responses after switching reviews or reloading.
+            if (tracker.generation !== gen || state.review?.id !== sendingId) return
+            state.revRevision = res.revision
+            tracker.sentSeq = sendingSeq
+            if (sendingSeq === tracker.latestSeq) {
+              state.review = res.review
+              state.revSaveStatus = "saved"
+              state.revConflict = false
+            }
+            for (let i = tracker.waiters.length - 1; i >= 0; i--) {
+              if (tracker.waiters[i].seq <= sendingSeq) {
+                tracker.waiters[i].resolve(true)
+                tracker.waiters.splice(i, 1)
+              }
+            }
+            updateSavePill(state)
+            if (!quiet && sendingSeq === tracker.latestSeq) renderContent()
+          } catch (error) {
+            if (tracker.generation !== gen || state.review?.id !== sendingId) return
+            if (error.status === 409) {
+              state.revConflict = true
+              state.revSaveStatus = "error"
+              notify?.("Conflict: another tab saved this review. Your edits were kept.")
+            } else if (error.code === "paper_limit") {
+              state.revSaveStatus = "error"
+              showPlans?.(error.message)
+            } else {
+              state.revSaveStatus = "error"
+              notify?.(error.message || "Could not save review. Click Retry.")
+            }
+            while (tracker.waiters.length) tracker.waiters.shift().resolve(false)
+            updateSavePill(state)
+            if (!quiet) renderContent()
+            return
+          }
+        }
+      } finally {
+        if (tracker.generation === gen) {
+          tracker.draining = false
+          tracker.drainPromise = null
+        }
+      }
+    })()
   }
+  return waiterPromise
 }
 
 export async function handleReviewAction(action, id, ctx) {
@@ -89,6 +156,7 @@ export async function handleReviewAction(action, id, ctx) {
 
   switch (action) {
     case "load-demo-guest": {
+      resetTracker(state)
       state.review = createExampleReview()
       state.revRevision = 0
       state.revTab = "overview"
@@ -98,6 +166,7 @@ export async function handleReviewAction(action, id, ctx) {
       return render()
     }
     case "rev-back": {
+      resetTracker(state)
       state.review = null
       state.revConflict = false
       state.revExcludeOpen = ""
@@ -120,6 +189,7 @@ export async function handleReviewAction(action, id, ctx) {
       if (existing) return handleReviewAction("rev-open", existing.id, ctx)
       const demo = createExampleReview()
       const res = await account.createReviewRemote(demo)
+      resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision
       state.revTab = "overview"
@@ -130,6 +200,7 @@ export async function handleReviewAction(action, id, ctx) {
     case "rev-demo-reset": {
       const demo = createExampleReview()
       if (!state.email) {
+        resetTracker(state)
         state.review = demo
         state.revTab = "overview"
         return renderContent()
@@ -137,6 +208,7 @@ export async function handleReviewAction(action, id, ctx) {
       const current = state.review?.id === demo.id ? { review: state.review, revision: state.revRevision }
         : await account.getReview(demo.id)
       const res = await account.saveReviewRemote(demo.id, demo, current.revision)
+      resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision
       state.revTab = "overview"
@@ -148,6 +220,7 @@ export async function handleReviewAction(action, id, ctx) {
     }
     case "rev-open": {
       const res = await account.getReview(id)
+      resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision
       state.revTab = res.review.lastStep || "overview"
@@ -166,7 +239,10 @@ export async function handleReviewAction(action, id, ctx) {
         <div class="form-buttons">${button("close", "Cancel", "", "light")}${button("rev-delete-confirm", "Delete review", "", "delete", id)}</div>`)
     case "rev-delete-confirm":
       await account.deleteReviewRemote(id)
-      if (state.review?.id === id) state.review = null
+      if (state.review?.id === id) {
+        resetTracker(state)
+        state.review = null
+      }
       modal.dialog.close()
       notify("Review deleted. Library papers kept.")
       return loadReviewsList(state, renderContent, report)
@@ -194,6 +270,7 @@ export async function handleReviewAction(action, id, ctx) {
       return download("Indexleaf-review-unsaved.json", exportReviewBackup(state.review), "application/json")
     case "rev-reload-one": {
       const res = await account.getReview(state.review.id)
+      resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision
       state.revConflict = false
@@ -226,25 +303,47 @@ export async function handleReviewAction(action, id, ctx) {
     case "rev-find-online": {
       if (!state.email) return showPlans("Log in or create a free account to search PubMed, Crossref and OpenAlex.")
       modal.show("Find papers for review", searchForm(), "discovery")
+      let pendingImport = null
       connectSearch(modal.dialog, {
         library: state.papers,
         remaining: Math.max(0, state.plan.papers - state.papers.filter(p => !p.sample).length),
         destination: state.review.title,
         search: account.searchPapersMeta,
         async save(papers, meta) {
-          const saved = await addPapersToLibrary(papers)
-          const next = addSearchRun(state.review, {
-            source: meta?.source || "Online search",
+          const statusEl = modal.dialog.querySelector(".found-status")
+          const key = JSON.stringify({
+            source: meta?.source || "",
             query: meta?.query || "",
-            totalFound: meta?.totalFound ?? null,
-            displayedCount: meta?.displayedCount ?? papers.length,
-            importMethod: "online",
-            notes: "Added directly from Find papers.",
-            papers: saved || papers
+            titles: papers.map(p => [p.doi || "", p.pmid || "", p.openalex || "", p.title])
           })
-          await save(next)
+          // Reuse the pending search run on retry so neither library nor review receives duplicates.
+          if (!pendingImport || pendingImport.key !== key) {
+            const saved = await addPapersToLibrary(papers)
+            const next = addSearchRun(state.review, {
+              source: meta?.source || "Online search",
+              query: meta?.query || "",
+              totalFound: meta?.totalFound ?? null,
+              displayedCount: meta?.displayedCount ?? papers.length,
+              importMethod: "online",
+              notes: "Added directly from Find papers.",
+              papers: saved || papers
+            })
+            pendingImport = { key, count: papers.length, next }
+          }
+          const ok = await save(pendingImport.next)
+          if (!ok) {
+            if (statusEl) {
+              statusEl.classList?.add("search-error")
+              statusEl.textContent = state.revConflict
+                ? "Conflict: another tab changed this review. Your imported papers were kept; reload or copy JSON before retrying."
+                : "Could not save search log to your review yet. Click Add again (or Retry) to retry without duplicates."
+            }
+            return
+          }
+          const count = pendingImport.count
+          pendingImport = null
           modal.dialog.close()
-          notify(`Logged search and added ${papers.length} ${papers.length === 1 ? "paper" : "papers"}`)
+          notify(`Logged search and added ${count} ${count === 1 ? "paper" : "papers"}`)
         }
       })
       return
@@ -274,7 +373,7 @@ export async function handleReviewAction(action, id, ctx) {
       state.revExcludeOpen = ""
       return renderContent()
     case "rev-next": {
-      const q = currentScreeningQueue(state)
+      const q = screeningQueue(state.review, state.revStage || "ta", state.revFilter || "pending")
       state.revQueueIdx = Math.min(Math.max(0, q.length - 1), (state.revQueueIdx || 0) + 1)
       state.revExcludeOpen = ""
       return renderContent()
@@ -282,7 +381,9 @@ export async function handleReviewAction(action, id, ctx) {
     case "rev-retrieval": {
       const [recId, status] = String(id || "").split("|")
       const next = setRetrievalStatus(state.review, recId, status, { reviewer: state.email || "Demo reviewer" })
-      return save(next)
+      const ok = await save(next)
+      if (ok) notify(`Retrieval status: ${status}`)
+      return
     }
     case "rev-exclude-cancel":
       state.revExcludeOpen = ""
@@ -295,7 +396,7 @@ export async function handleReviewAction(action, id, ctx) {
         return renderContent()
       }
       const noteEl = document.querySelector("#rev-screen-note")
-      const note = noteEl ? noteEl.value : ""
+      const note = noteEl ? noteEl.value : undefined
       const next = stage === "ta"
         ? decideTitleAbstract(state.review, recId, decision, { reviewer: state.email || "Demo reviewer", note })
         : decideFullText(state.review, recId, decision, { reviewer: state.email || "Demo reviewer", note })
@@ -391,6 +492,7 @@ export async function handleReviewSubmit(form, ctx) {
         if (picked.length) rv = addSearchRun(rv, { source: `Collection: ${folderName}`, query: folderName, totalFound: picked.length, displayedCount: picked.length, importMethod: "library", papers: picked })
       }
       const res = await account.createReviewRemote(rv)
+      resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision
       state.revTab = "overview"
@@ -409,6 +511,7 @@ export async function handleReviewSubmit(form, ctx) {
       // Client validates format immediately before sending to Django for server-side remapping.
       restoreReviewBackup(parsed)
       const res = await account.restoreReviewRemote(parsed)
+      resetTracker(state)
       state.review = res.review
       state.revRevision = res.revision
       state.revTab = "overview"
@@ -486,7 +589,9 @@ export async function handleReviewSubmit(form, ctx) {
     case "rev-col-form": {
       const next = addCustomField(state.review, data.label)
       modal.dialog.close()
-      return save(next)
+      const ok = await save(next)
+      if (ok) notify("Evidence field added")
+      return
     }
     case "rev-link-study-form": {
       const next = linkReportsToStudy(state.review, state.revStudyPick || [], data.label)
@@ -538,12 +643,7 @@ export async function handleEvidenceCellChange(el, ctx) {
   const field = el.dataset.evField
   if (!recId || !field || !state.review) return
   const next = saveEvidence(state.review, recId, { fields: { [field]: el.value } })
-  await persistReview(state, next, { renderContent, notify, showPlans, quiet: true })
-  const pill = document.querySelector(".rev-save")
-  if (pill && state.revSaveStatus === "saved") {
-    pill.className = "rev-save saved"
-    pill.textContent = "Saved"
-  }
+  return persistReview(state, next, { renderContent, notify, showPlans, quiet: true })
 }
 
 export function handleScreeningShortcut(event, ctx) {
@@ -555,7 +655,7 @@ export function handleScreeningShortcut(event, ctx) {
   const key = event.key.toLowerCase()
   const map = { i: "include", e: "exclude", u: "unsure" }
   if (!map[key]) return false
-  const queue = currentScreeningQueue(state)
+  const queue = screeningQueue(state.review, state.revStage || "ta", state.revFilter || "pending")
   const rec = queue[Math.min(Math.max(0, state.revQueueIdx || 0), Math.max(0, queue.length - 1))]
   if (!rec) return false
   event.preventDefault()

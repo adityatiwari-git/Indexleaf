@@ -86,6 +86,7 @@ def compute_flow(review):
         "duplicatesRemoved": len(duplicates_removed),
         "otherRemoved": len(other_removed),
         "screenedTotal": len(screened),
+        "taScreenedDecided": len(ta_included) + len(ta_excluded),
         "taExcluded": len(ta_excluded),
         "taUnsure": len(ta_unsure),
         "taPending": len(ta_pending),
@@ -93,6 +94,7 @@ def compute_flow(review):
         "reportsUnavailable": len(reports_unavailable),
         "reportsRetrievalPending": len(reports_retrieval_pending),
         "ftAssessed": len(reports_retrieved),
+        "ftScreenedDecided": len(included_reports) + len(ft_excluded),
         "ftExcluded": len(ft_excluded),
         "ftExcludedReasons": ft_excluded_reasons,
         "ftUnsure": len(ft_unsure),
@@ -152,13 +154,13 @@ def prisma_svg(review, flow):
         box(58, 42, 300, 74, ["Records identified from:", f"Databases & registers (n = {flow['identified']})", f"Search runs logged (n = {searches_n})"]),
         box(412, 42, 326, 74, ["Records removed before screening:", f"Duplicate records (n = {flow['duplicatesRemoved']})", f"Removed for other reasons (n = {flow['otherRemoved']})"], "#f5f8f6"),
         arrow(358, 79, 410, 79), arrow(208, 116, 208, 142),
-        box(58, 144, 300, 68, ["Records screened", f"(n = {flow['screenedTotal']})", f"Pending / unsure (n = {flow['taPending'] + flow['taUnsure']})"]),
+        box(58, 144, 300, 68, ["Records screened", f"(n = {flow['screenedTotal']}) · {flow['taScreenedDecided']} decided", f"Awaiting / unsure (n = {flow['taPending'] + flow['taUnsure']})"]),
         box(412, 144, 326, 68, ["Records excluded", f"(n = {flow['taExcluded']})"], "#f5f8f6"),
         arrow(358, 178, 410, 178), arrow(208, 212, 208, 231),
         box(58, 233, 300, 68, ["Reports sought for retrieval", f"(n = {flow['reportsSought']})", f"Awaiting retrieval (n = {flow['reportsRetrievalPending']})"]),
         box(412, 233, 326, 68, ["Reports not retrieved", f"(n = {flow['reportsUnavailable']})"], "#f5f8f6"),
         arrow(358, 267, 410, 267), arrow(208, 301, 208, 320),
-        box(58, 322, 300, 74, ["Reports assessed for eligibility", f"(n = {flow['ftAssessed']})", f"Pending / unsure (n = {flow['ftPending'] + flow['ftUnsure']})"]),
+        box(58, 322, 300, 74, ["Reports assessed for eligibility", f"(n = {flow['ftAssessed']}) · {flow['ftScreenedDecided']} decided", f"Awaiting / unsure (n = {flow['ftPending'] + flow['ftUnsure']})"]),
         box(412, 322, 326, excl_h, ["Reports excluded:", f"Total (n = {flow['ftExcluded']})", *reason_lines], "#f5f8f6", "#9bb8ab", 10.5),
         arrow(358, 359, 410, 359), arrow(208, 396, 208, bottom_y - 2),
         box(58, bottom_y, 300, 62, [f"Studies included in review (n = {flow['includedStudies']})", f"Reports of included studies (n = {flow['includedReports']})"], "#edf7f2", "#12614f"),
@@ -241,19 +243,33 @@ def remap_review_backup(payload):
         if old_id in rec_map and isinstance(ev, dict):
             new_evidence[rec_map[old_id]] = {**ev, "paperId": None}
 
+    def remap_dup_ref(val):
+        if isinstance(val, str) and val.startswith("duplicate:"):
+            target = val[len("duplicate:"):]
+            return f"duplicate:{rec_map.get(target, '')}"
+        return val
+
+    raw_history = [h for h in (src.get("decisionHistory") or []) if isinstance(h, dict)]
+    hist_map = {h.get("id"): f"hist-{uuid4()}" for h in raw_history if h.get("id") is not None}
     new_history = []
-    for h in (src.get("decisionHistory") or []):
-        if isinstance(h, dict):
-            to_val = h.get("to")
-            if isinstance(to_val, str) and to_val.startswith("duplicate:"):
-                target = to_val[len("duplicate:"):]
-                to_val = f"duplicate:{rec_map.get(target, '')}"
-            new_history.append({
-                **h,
-                "id": f"hist-{uuid4()}",
-                "recordId": rec_map.get(h.get("recordId"), h.get("recordId")),
-                "to": to_val,
-            })
+    for h in raw_history:
+        entry = {
+            **h,
+            "id": hist_map.get(h.get("id"), f"hist-{uuid4()}"),
+            "recordId": rec_map.get(h.get("recordId"), h.get("recordId")),
+            "from": remap_dup_ref(h.get("from")),
+            "to": remap_dup_ref(h.get("to")),
+        }
+        if h.get("undoneEntryId"):
+            entry["undoneEntryId"] = hist_map.get(h.get("undoneEntryId"), h.get("undoneEntryId"))
+        prev_state = h.get("prevState")
+        if isinstance(prev_state, dict):
+            entry["prevState"] = {
+                **prev_state,
+                "studyId": study_map.get(prev_state.get("studyId")) if prev_state.get("studyId") else None,
+                "duplicateOf": rec_map.get(prev_state.get("duplicateOf")) if prev_state.get("duplicateOf") else None,
+            }
+        new_history.append(entry)
 
     new_key = f"rev-{uuid4()}"
     remapped = {

@@ -91,6 +91,7 @@
 
   <h2>3. PRISMA 2020 flow diagram</h2>
   <div class="diagram">{{ svg|safe }}</div>
+  <p class="meta"><strong>Screening breakdown:</strong> Title/abstract queue ({{ flow.screenedTotal }}): {{ flow.taScreenedDecided }} decided, {{ flow.taPending|add:flow.taUnsure }} awaiting screening/unsure. Retrieval sought ({{ flow.reportsSought }}): {{ flow.reportsRetrievalPending }} awaiting retrieval, {{ flow.reportsUnavailable }} unavailable. Full-text assessed ({{ flow.ftAssessed }}): {{ flow.ftScreenedDecided }} decided, {{ flow.ftPending|add:flow.ftUnsure }} awaiting decision/unsure.</p>
   <p class="meta">{{ attribution }}</p>
 
   <h2>4. Evidence table ({{ evidence_rows|length }} included reports)</h2>

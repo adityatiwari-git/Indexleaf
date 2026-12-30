@@ -244,12 +244,29 @@ export function findReviewDuplicates(review, dismissedPairs = []) {
   return [...pairs.values()].sort((a, b) => Number(b.conclusive) - Number(a.conclusive))
 }
 
+function snapshotRecordState(r) {
+  return {
+    taDecision: r.taDecision || "",
+    retrievalStatus: r.retrievalStatus || "",
+    ftDecision: r.ftDecision || "",
+    ftReason: r.ftReason || "",
+    ftNote: r.ftNote || "",
+    screenNotes: r.screenNotes || "",
+    reviewFlag: r.reviewFlag || "",
+    studyId: r.studyId || null,
+    duplicateOf: r.duplicateOf || null,
+    duplicateReason: r.duplicateReason || "",
+    duplicateConfirmed: !!r.duplicateConfirmed
+  }
+}
+
 // Mark a record as duplicate of another inside this review (never touches library papers).
 export function confirmDuplicate(review, keepId, duplicateId, reason = "Confirmed match") {
   if (keepId === duplicateId) return review
   const keep = review.records.find(r => r.id === keepId && !r.duplicateOf)
   const dup = review.records.find(r => r.id === duplicateId && !r.duplicateOf)
   if (!keep || !dup) return review
+  const prevState = snapshotRecordState(dup)
   const mergedSearches = [...new Set([...(keep.searchIds || []), ...(dup.searchIds || [])])]
   const records = review.records.map(r => {
     if (r.id === keepId) {
@@ -274,7 +291,7 @@ export function confirmDuplicate(review, keepId, duplicateId, reason = "Confirme
     ...review,
     records,
     decisionHistory: [
-      { id: uid("hist"), recordId: duplicateId, stage: "dedup", reviewer: "Reviewer", from: "unique", to: `duplicate:${keepId}`, reason, at: nowIso() },
+      { id: uid("hist"), recordId: duplicateId, stage: "dedup", reviewer: "Reviewer", from: "unique", to: `duplicate:${keepId}`, reason, prevState, at: nowIso() },
       ...review.decisionHistory
     ],
     updatedAt: nowIso()
@@ -284,12 +301,13 @@ export function confirmDuplicate(review, keepId, duplicateId, reason = "Confirme
 export function undoDuplicate(review, duplicateId) {
   const dup = review.records.find(r => r.id === duplicateId && r.duplicateOf)
   if (!dup) return review
+  const prevState = snapshotRecordState(dup)
   return {
     ...review,
     records: review.records.map(r => r.id === duplicateId
       ? { ...r, duplicateOf: null, duplicateReason: "", duplicateConfirmed: false } : r),
     decisionHistory: [
-      { id: uid("hist"), recordId: duplicateId, stage: "dedup", reviewer: "Reviewer", from: `duplicate:${dup.duplicateOf}`, to: "unique", reason: "Undo duplicate", at: nowIso() },
+      { id: uid("hist"), recordId: duplicateId, stage: "dedup", reviewer: "Reviewer", from: `duplicate:${dup.duplicateOf}`, to: "unique", reason: "Undo duplicate", prevState, at: nowIso() },
       ...review.decisionHistory
     ],
     updatedAt: nowIso()
@@ -306,11 +324,12 @@ export function setOtherRemoval(review, recordId, removed, reason = "") {
   }
 }
 
-export function decideTitleAbstract(review, recordId, decision, { reviewer = "Local reader", note = "" } = {}) {
+export function decideTitleAbstract(review, recordId, decision, { reviewer = "Local reader", note } = {}) {
   if (!["include", "exclude", "unsure", ""].includes(decision)) throw Error("Invalid screening decision.")
   const rec = review.records.find(r => r.id === recordId)
   if (!rec) return review
   const prev = rec.taDecision || ""
+  const prevState = snapshotRecordState(rec)
   const ts = nowIso()
   const invalidatedFt = decision !== "include" && (rec.ftDecision || rec.retrievalStatus)
   const records = review.records.map(r => {
@@ -324,7 +343,7 @@ export function decideTitleAbstract(review, recordId, decision, { reviewer = "Lo
     if (decision === "include" && !next.retrievalStatus) {
       next.retrievalStatus = "sought"
     } else if (decision !== "include") {
-      // Clear dependent eligibility state from active totals without deleting notes.
+      // Clear dependent eligibility state from active totals without deleting notes or history.
       next.retrievalStatus = ""
       next.ftDecision = ""
       next.ftReason = ""
@@ -337,7 +356,7 @@ export function decideTitleAbstract(review, recordId, decision, { reviewer = "Lo
     ...review,
     records,
     decisionHistory: [
-      { id: uid("hist"), recordId, stage: "ta", reviewer, from: prev || "pending", to: decision || "pending", reason: note ? String(note).slice(0, 120) : "", at: ts },
+      { id: uid("hist"), recordId, stage: "ta", reviewer, from: prev || "pending", to: decision || "pending", reason: note ? String(note).slice(0, 120) : "", prevState, at: ts },
       ...review.decisionHistory
     ],
     updatedAt: ts
@@ -349,6 +368,7 @@ export function setRetrievalStatus(review, recordId, status, { reviewer = "Local
   const rec = review.records.find(r => r.id === recordId)
   if (!rec || rec.taDecision !== "include") return review
   const prev = rec.retrievalStatus || ""
+  const prevState = snapshotRecordState(rec)
   const ts = nowIso()
   const records = review.records.map(r => {
     if (r.id !== recordId) return r
@@ -367,14 +387,14 @@ export function setRetrievalStatus(review, recordId, status, { reviewer = "Local
     ...review,
     records,
     decisionHistory: [
-      { id: uid("hist"), recordId, stage: "retrieval", reviewer, from: prev || "none", to: status || "none", reason: note, at: ts },
+      { id: uid("hist"), recordId, stage: "retrieval", reviewer, from: prev || "none", to: status || "none", reason: note, prevState, at: ts },
       ...review.decisionHistory
     ],
     updatedAt: ts
   }
 }
 
-export function decideFullText(review, recordId, decision, { reason = "", note = "", reviewer = "Local reader" } = {}) {
+export function decideFullText(review, recordId, decision, { reason = "", note, reviewer = "Local reader" } = {}) {
   if (!["include", "exclude", "unsure", ""].includes(decision)) throw Error("Invalid full-text decision.")
   if (decision === "exclude" && !String(reason || "").trim()) {
     throw Error("Choose a primary exclusion reason for full-text exclusion.")
@@ -382,6 +402,7 @@ export function decideFullText(review, recordId, decision, { reason = "", note =
   const rec = review.records.find(r => r.id === recordId)
   if (!rec || rec.taDecision !== "include") return review
   const prev = rec.ftDecision || ""
+  const prevState = snapshotRecordState(rec)
   const ts = nowIso()
   const records = review.records.map(r => {
     if (r.id !== recordId) return r
@@ -390,7 +411,7 @@ export function decideFullText(review, recordId, decision, { reason = "", note =
       retrievalStatus: decision ? "retrieved" : r.retrievalStatus,
       ftDecision: decision,
       ftReason: decision === "exclude" ? String(reason).trim() : "",
-      ftNote: String(note ?? r.ftNote ?? "").trim(),
+      ftNote: note !== undefined ? String(note).trim() : (r.ftNote || ""),
       reviewFlag: "",
       studyId: decision === "include" ? r.studyId : null
     }
@@ -399,7 +420,7 @@ export function decideFullText(review, recordId, decision, { reason = "", note =
     ...review,
     records,
     decisionHistory: [
-      { id: uid("hist"), recordId, stage: "ft", reviewer, from: prev || "pending", to: decision || "pending", reason: decision === "exclude" ? String(reason).trim() : "", note: String(note || "").slice(0, 120), at: ts },
+      { id: uid("hist"), recordId, stage: "ft", reviewer, from: prev || "pending", to: decision || "pending", reason: decision === "exclude" ? String(reason).trim() : "", note: String(note || "").slice(0, 120), prevState, at: ts },
       ...review.decisionHistory
     ],
     updatedAt: ts
@@ -408,24 +429,41 @@ export function decideFullText(review, recordId, decision, { reason = "", note =
 
 export function undoLastDecision(review, recordId = null) {
   const idx = review.decisionHistory.findIndex(h =>
+    !h.undone &&
     (h.stage === "ta" || h.stage === "ft" || h.stage === "retrieval" || h.stage === "dedup") &&
     (!recordId || h.recordId === recordId)
   )
   if (idx < 0) return review
   const entry = review.decisionHistory[idx]
-  const rest = [...review.decisionHistory.slice(0, idx), ...review.decisionHistory.slice(idx + 1)]
-  if (entry.stage === "dedup") {
-    if (entry.to.startsWith("duplicate:")) {
-      return { ...undoDuplicate(review, entry.recordId), decisionHistory: rest }
-    }
-    if (entry.from.startsWith("duplicate:")) {
-      const keepId = entry.from.slice("duplicate:".length)
-      return { ...confirmDuplicate(review, keepId, entry.recordId, entry.reason), decisionHistory: rest }
-    }
-    return { ...review, decisionHistory: rest }
-  }
+  const ts = nowIso()
   const records = review.records.map(r => {
     if (r.id !== entry.recordId) return r
+    if (entry.prevState && typeof entry.prevState === "object") {
+      return {
+        ...r,
+        taDecision: entry.prevState.taDecision || "",
+        retrievalStatus: entry.prevState.retrievalStatus || "",
+        ftDecision: entry.prevState.ftDecision || "",
+        ftReason: entry.prevState.ftReason || "",
+        ftNote: entry.prevState.ftNote || "",
+        screenNotes: entry.prevState.screenNotes || "",
+        reviewFlag: entry.prevState.reviewFlag || "",
+        studyId: entry.prevState.studyId || null,
+        duplicateOf: entry.prevState.duplicateOf || null,
+        duplicateReason: entry.prevState.duplicateReason || "",
+        duplicateConfirmed: !!entry.prevState.duplicateConfirmed
+      }
+    }
+    // Fallback for legacy history entries saved before prevState snapshots were added.
+    if (entry.stage === "dedup") {
+      if (typeof entry.to === "string" && entry.to.startsWith("duplicate:")) {
+        return { ...r, duplicateOf: null, duplicateReason: "", duplicateConfirmed: false }
+      }
+      if (typeof entry.from === "string" && entry.from.startsWith("duplicate:")) {
+        return { ...r, duplicateOf: entry.from.slice("duplicate:".length) || null, duplicateReason: entry.reason || "Confirmed", duplicateConfirmed: true }
+      }
+      return r
+    }
     if (entry.stage === "ta") {
       return { ...r, taDecision: entry.from === "pending" ? "" : entry.from, reviewFlag: "" }
     }
@@ -442,7 +480,20 @@ export function undoLastDecision(review, recordId = null) {
     }
     return r
   })
-  return { ...review, records, decisionHistory: rest, updatedAt: nowIso() }
+  // Preserve the full audit trail: mark the reversed entry undone and append an undo log item.
+  const markedHistory = review.decisionHistory.map((h, i) => i === idx ? { ...h, undone: true } : h)
+  const auditEntry = {
+    id: uid("hist"),
+    recordId: entry.recordId,
+    stage: "undo",
+    reviewer: entry.reviewer || "Local reader",
+    from: entry.to,
+    to: entry.from,
+    reason: `Undid ${entry.stage} change`,
+    undoneEntryId: entry.id,
+    at: ts
+  }
+  return { ...review, records, decisionHistory: [auditEntry, ...markedHistory], updatedAt: ts }
 }
 
 // Explicit study grouping: multiple reports can link to one study without collapsing records.
@@ -509,6 +560,24 @@ export function addCustomField(review, label) {
     customFields: [...review.customFields, { key, label: clean }],
     updatedAt: nowIso()
   }
+}
+
+// Single source of truth for both the Screening UI queue and keyboard shortcuts.
+export function screeningQueue(review, stage = "ta", filter = "pending") {
+  if (!review) return []
+  return (review.records || [])
+    .filter(r => !r.duplicateOf && !r.otherRemoved)
+    .filter(r => stage === "ta" ? true : r.taDecision === "include")
+    .filter(r => {
+      if (filter === "all") return true
+      if (filter === "flagged") return !!r.reviewFlag
+      if (stage === "ta") {
+        return filter === "pending" ? (!r.taDecision || r.taDecision === "unsure") : r.taDecision === filter
+      }
+      if (filter === "unavailable") return r.retrievalStatus === "unavailable"
+      if (filter === "pending") return r.retrievalStatus !== "unavailable" && (!r.ftDecision || r.ftDecision === "unsure")
+      return r.retrievalStatus !== "unavailable" && r.ftDecision === filter
+    })
 }
 
 // Single authoritative PRISMA 2020 flow calculation. Never allow manual overrides of derived totals.
@@ -582,6 +651,7 @@ export function computeFlow(review) {
     reportsUnavailable: reportsUnavailable.length,
     reportsRetrievalPending: reportsRetrievalPending.length,
     ftAssessed: ftAssessed.length,
+    ftScreenedDecided: includedReports.length + ftExcluded.length,
     ftExcluded: ftExcluded.length,
     ftExcludedReasons: [...excludedReasons].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
     ftUnsure: ftUnsure.length,
@@ -598,9 +668,10 @@ export function computeFlow(review) {
       taPending: [...taPending, ...taUnsure].map(r => r.id),
       reportsSought: reportsSought.map(r => r.id),
       reportsUnavailable: reportsUnavailable.map(r => r.id),
+      reportsRetrievalPending: reportsRetrievalPending.map(r => r.id),
       ftAssessed: ftAssessed.map(r => r.id),
       ftExcluded: ftExcluded.map(r => r.id),
-      ftPending: [...ftPending, ...ftUnsure].map(r => r.id),
+      ftPending: [...reportsRetrievalPending, ...ftPending, ...ftUnsure].map(r => r.id),
       includedReports: includedReports.map(r => r.id)
     }
   }
@@ -653,6 +724,8 @@ function escXml(s) {
 }
 
 export function prismaFlowText(review, flow = computeFlow(review)) {
+  const taAwaiting = flow.taPending + flow.taUnsure
+  const ftAwaiting = flow.ftPending + flow.ftUnsure
   const lines = [
     `PRISMA 2020 Flow Summary — ${review.title}${flow.isDraft ? " [DRAFT]" : ""}`,
     `Research question: ${review.question || "Not entered"}`,
@@ -663,18 +736,17 @@ export function prismaFlowText(review, flow = computeFlow(review)) {
     `- Records removed for other reasons: ${flow.otherRemoved}`,
     "",
     "SCREENING",
-    `- Records screened (title/abstract): ${flow.screenedTotal}`,
-    `- Records excluded: ${flow.taExcluded}`,
-    `- Pending / unsure at title/abstract: ${flow.taPending + flow.taUnsure}`,
-    `- Reports sought for retrieval: ${flow.reportsSought}`,
+    `- Title/abstract queue total: ${flow.screenedTotal} (${flow.taScreenedDecided} decided, ${taAwaiting} awaiting screening/unsure)`,
+    `- Records excluded at title/abstract: ${flow.taExcluded}`,
+    `- Pending / unsure at title/abstract: ${taAwaiting}`,
+    `- Reports sought for retrieval: ${flow.reportsSought} (${flow.reportsRetrievalPending} awaiting retrieval)`,
     `- Reports not retrieved: ${flow.reportsUnavailable}`,
-    `- Reports awaiting retrieval: ${flow.reportsRetrievalPending}`,
-    `- Reports assessed for eligibility (full text): ${flow.ftAssessed}`,
+    `- Reports assessed for eligibility (full text): ${flow.ftAssessed} (${flow.ftScreenedDecided} decided, ${ftAwaiting} awaiting decision/unsure)`,
     `- Reports excluded at full text: ${flow.ftExcluded}`
   ]
   for (const [reason, n] of flow.ftExcludedReasons) lines.push(`    * ${reason}: ${n}`)
   lines.push(
-    `- Pending / unsure at full text: ${flow.ftPending + flow.ftUnsure}`,
+    `- Pending / unsure at full text: ${ftAwaiting}`,
     "",
     "INCLUDED",
     `- Studies included in review: ${flow.includedStudies}`,
@@ -725,7 +797,7 @@ export function prismaFlowSvg(review, flow = computeFlow(review)) {
   ${arrow(358, 79, 410, 79)}
   ${arrow(208, 116, 208, 142)}
 
-  ${box(58, 144, 300, 68, ["Records screened", `(n = ${flow.screenedTotal})`, `Pending / unsure (n = ${flow.taPending + flow.taUnsure})`])}
+  ${box(58, 144, 300, 68, ["Records screened", `(n = ${flow.screenedTotal}) · ${flow.taScreenedDecided} decided`, `Awaiting / unsure (n = ${flow.taPending + flow.taUnsure})`])}
   ${box(412, 144, 326, 68, ["Records excluded", `(n = ${flow.taExcluded})`], "#f5f8f6")}
   ${arrow(358, 178, 410, 178)}
   ${arrow(208, 212, 208, 231)}
@@ -735,7 +807,7 @@ export function prismaFlowSvg(review, flow = computeFlow(review)) {
   ${arrow(358, 267, 410, 267)}
   ${arrow(208, 301, 208, 320)}
 
-  ${box(58, 322, 300, 74, ["Reports assessed for eligibility", `(n = ${flow.ftAssessed})`, `Pending / unsure (n = ${flow.ftPending + flow.ftUnsure})`])}
+  ${box(58, 322, 300, 74, ["Reports assessed for eligibility", `(n = ${flow.ftAssessed}) · ${flow.ftScreenedDecided} decided`, `Awaiting / unsure (n = ${flow.ftPending + flow.ftUnsure})`])}
   ${box(412, 322, 326, exclH, ["Reports excluded:", `Total (n = ${flow.ftExcluded})`, ...reasonLines], "#f5f8f6", "#9bb8ab", 10.5)}
   ${arrow(358, 359, 410, 359)}
   ${arrow(208, 396, 208, bottomY - 2)}
@@ -850,13 +922,29 @@ export function restoreReviewBackup(rawJson) {
     const mapped = recMap.get(oldId)
     if (mapped) newEvidence[mapped] = { ...ev, paperId: null }
   }
-  const newHistory = (Array.isArray(src.decisionHistory) ? src.decisionHistory : []).map(h => ({
-    ...h,
-    id: uid("hist"),
-    recordId: recMap.get(h.recordId) || h.recordId,
-    to: typeof h.to === "string" && h.to.startsWith("duplicate:")
-      ? `duplicate:${recMap.get(h.to.slice("duplicate:".length)) || ""}` : h.to
-  }))
+  const remapDupRef = val => typeof val === "string" && val.startsWith("duplicate:")
+    ? `duplicate:${recMap.get(val.slice("duplicate:".length)) || ""}` : val
+  const histMap = new Map()
+  const rawHistory = Array.isArray(src.decisionHistory) ? src.decisionHistory : []
+  for (const h of rawHistory) histMap.set(h.id, uid("hist"))
+  const newHistory = rawHistory.map(h => {
+    const prevState = h.prevState && typeof h.prevState === "object"
+      ? {
+        ...h.prevState,
+        studyId: h.prevState.studyId ? (studyMap.get(h.prevState.studyId) || null) : null,
+        duplicateOf: h.prevState.duplicateOf ? (recMap.get(h.prevState.duplicateOf) || null) : null
+      }
+      : undefined
+    return {
+      ...h,
+      id: histMap.get(h.id),
+      recordId: recMap.get(h.recordId) || h.recordId,
+      from: remapDupRef(h.from),
+      to: remapDupRef(h.to),
+      ...(h.undoneEntryId ? { undoneEntryId: histMap.get(h.undoneEntryId) || h.undoneEntryId } : {}),
+      ...(prevState ? { prevState } : {})
+    }
+  })
 
   return {
     ...createReview({

@@ -2,7 +2,8 @@
 import { esc, button, icon, headline, blank, options, citationLinks } from "./ui.js"
 import {
   EVIDENCE_COLUMNS, EXCLUSION_REASONS, PRISMA_ATTRIBUTION,
-  computeFlow, findReviewDuplicates, prismaFlowSvg, prismaFlowText, reviewAnalytics
+  computeFlow, findReviewDuplicates, prismaFlowSvg, prismaFlowText, reviewAnalytics,
+  screeningQueue
 } from "./review-model.js"
 
 const fmtTime = iso => {
@@ -153,7 +154,7 @@ export function reviewWorkspacePage(state) {
   const tabs = [
     ["overview", "Overview", ""],
     ["searches", "Search log", rv.searches.length],
-    ["screening", "Screening", flow.taPending + flow.taUnsure + flow.ftPending + flow.ftUnsure],
+    ["screening", "Screening", flow.taPending + flow.taUnsure + flow.reportsRetrievalPending + flow.ftPending + flow.ftUnsure],
     ["evidence", "Evidence", flow.includedReports],
     ["report", "Report", flow.isDraft ? "Draft" : ""]
   ].map(([key, label, count]) =>
@@ -335,21 +336,11 @@ function screeningTab(rv, flow, state) {
   const baseQueue = rv.records.filter(r => !r.duplicateOf && !r.otherRemoved)
     .filter(r => stage === "ta" ? true : r.taDecision === "include")
 
-  const filtered = baseQueue.filter(r => {
-    if (filter === "all") return true
-    if (filter === "flagged") return !!r.reviewFlag
-    if (stage === "ta") {
-      if (filter === "pending") return !r.taDecision || r.taDecision === "unsure"
-      return r.taDecision === filter
-    }
-    if (filter === "pending") return !r.ftDecision || r.ftDecision === "unsure"
-    if (filter === "unavailable") return r.retrievalStatus === "unavailable"
-    return r.ftDecision === filter
-  })
+  const filtered = screeningQueue(rv, stage, filter)
 
   const activeIdx = Math.min(Math.max(0, state.revQueueIdx || 0), Math.max(0, filtered.length - 1))
   const rec = filtered[activeIdx]
-  const canUndo = rv.decisionHistory.some(h => h.stage === "ta" || h.stage === "ft" || h.stage === "retrieval")
+  const canUndo = rv.decisionHistory.some(h => !h.undone && (h.stage === "ta" || h.stage === "ft" || h.stage === "retrieval"))
   const libPaper = rec?.paperId ? state.papers.find(p => p.id === rec.paperId) : null
 
   const bar = `<div class="scr-bar">

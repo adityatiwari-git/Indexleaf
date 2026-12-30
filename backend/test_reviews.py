@@ -100,10 +100,12 @@ class ReviewApiTests(TestCase):
         self.assertEqual(flow["identified"], 12)
         self.assertEqual(flow["duplicatesRemoved"], 2)
         self.assertEqual(flow["screenedTotal"], 10)
+        self.assertEqual(flow["taScreenedDecided"], 10)
         self.assertEqual(flow["taExcluded"], 3)
         self.assertEqual(flow["reportsSought"], 7)
         self.assertEqual(flow["reportsUnavailable"], 1)
         self.assertEqual(flow["ftAssessed"], 6)
+        self.assertEqual(flow["ftScreenedDecided"], 6)
         self.assertEqual(flow["ftExcluded"], 2)
         self.assertEqual(flow["includedReports"], 4)
         self.assertEqual(flow["includedStudies"], 3)
@@ -122,15 +124,34 @@ class ReviewApiTests(TestCase):
         body = report.content.decode("utf-8")
         self.assertIn("PRISMA 2020", body)
         self.assertIn("4 reports representing 3 distinct studies", body)
+        self.assertIn("10 decided, 0 awaiting screening/unsure", body)
+        self.assertIn("6 decided, 0 awaiting decision/unsure", body)
 
     def test_restore_backup_remaps_ids_and_clears_foreign_paper_links(self):
         rv = sample_review()
         rv["records"][0]["paperId"] = "foreign-paper-id"
+        rv["decisionHistory"] = [{
+            "id": "hist-old-1",
+            "recordId": "rec-2",
+            "stage": "ft",
+            "from": "include",
+            "to": "exclude",
+            "reason": "Wrong outcome",
+            "prevState": {"studyId": "std-1", "duplicateOf": "rec-1", "ftDecision": "include", "retrievalStatus": "retrieved", "ftNote": "Keep note"},
+            "at": "2026-11-15T10:00:00Z",
+        }]
         res = self.post_json(self.b, "/api/reviews/restore/", {"format": "Indexleaf-Review-1", "review": rv})
         self.assertEqual(res.status_code, 201)
         restored = res.json()["review"]
         self.assertNotEqual(restored["id"], rv["id"])
         self.assertTrue(all(r["paperId"] is None for r in restored["records"]))
+        new_study_id = restored["studies"][0]["id"]
+        restored_hist = restored["decisionHistory"][0]
+        self.assertNotEqual(restored_hist["id"], "hist-old-1")
+        self.assertEqual(restored_hist["prevState"]["studyId"], new_study_id)
+        self.assertEqual(restored_hist["prevState"]["ftNote"], "Keep note")
+        self.assertNotEqual(restored_hist["prevState"]["duplicateOf"], "rec-1")
+        self.assertEqual(restored["evidence"][restored["records"][0]["id"]]["excerpt"], "Sample excerpt")
         flow = reviews.compute_flow(restored)
         self.assertEqual(flow["includedReports"], 4)
         self.assertEqual(flow["includedStudies"], 3)

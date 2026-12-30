@@ -112,7 +112,7 @@ class BillingWebhookTests(TestCase):
         res = self._signed_post({"event_id": "evt_0", "event_type": "subscription.activated", "user_email": EMAIL})
         self.assertEqual(res.status_code, 503)
 
-    @override_settings(BILLING_WEBHOOK_SECRET="whsec_test_secret_123456", BILLING_PROVIDER="paddle")
+    @override_settings(BILLING_WEBHOOK_SECRET="whsec_test_secret_123456", BILLING_PROVIDER="custom")
     def test_webhook_verifies_signature_is_idempotent_and_updates_plan(self):
         # Missing or bad signature is rejected with 403.
         raw = json.dumps({"event_id": "evt_1", "event_type": "subscription.activated", "user_email": EMAIL}).encode()

@@ -6,6 +6,7 @@ import { doiKey, statuses } from "./analysis.js"
 import { toCsv, toRis } from "./references.js"
 import { readBatch } from "./imports.js"
 import { readPdf } from "./pdf.js"
+import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
@@ -138,6 +139,23 @@ async function addPapers(rows, files = []) {
   state.sort = "Date added"
   go()
   notify("Added " + papers.length + (papers.length === 1 ? " paper" : " papers"))
+}
+
+function findPapers() {
+  if (!signedIn) return showPlans("Log in or create a free account to search PubMed, Crossref and OpenAlex.")
+  const {remaining} = usage(state)
+  if (!remaining) return showPlans(capacityMessage(state, 1))
+  const destination = !state.settings.sample && state.section === "folder" ? state.folder : "My library"
+  modal.show("Find papers", searchForm(), "discovery")
+  connectSearch(dialog, {
+    library:state.papers, remaining, destination, search:account.searchPapers,
+    async save(papers) {
+      importing = true
+      try { await addPapers(papers) }
+      catch (error) { report(error) }
+      finally { importing = false }
+    }
+  })
 }
 
 async function attachPdf(paper, file) {
@@ -357,6 +375,7 @@ async function act(action, id) {
       return renderContent()
     case "clear": state.status = state.search = ""; return render()
     case "more-results": state.limit += 48; return renderContent()
+    case "discover": return findPapers()
     case "add": case "manual": case "paste":
       if (!usage(state).remaining) return showPlans(capacityMessage(state, 1))
       if (action === "manual") return modal.metadataDialog(state)

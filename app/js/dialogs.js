@@ -1,5 +1,5 @@
-import { esc, tool, icon, cover, button, options, cite } from "./ui.js"
-import { statuses, noteFields, doiKey } from "./analysis.js"
+import { esc, tool, icon, cover, button, options, cite, citationLinks } from "./ui.js"
+import { statuses, noteFields } from "./analysis.js"
 import { folders } from "./library.js"
 import { usage } from "./plans.js"
 
@@ -58,6 +58,7 @@ export function addDialog(state) {
       <small>PDF, RIS, NBIB, BibTeX, CSV, TSV or Indexleaf backup</small>
       <input type="file" multiple id="files" accept=".pdf,.ris,.nbib,.bib,.bibtex,.csv,.tsv,.txt,.json">
     </label>
+    ${button("discover",state.email ? "Find papers online" : "Find papers online · Log in",state.email ? "Search" : "Lock","option")}
     ${button("manual","Enter paper details","Pencil","option")}
     ${button("paste","Paste references","ClipboardList","option")}
     <small>Up to 30 files per batch and 30 MB per file. Scans need a text layer for search.</small>`)
@@ -99,15 +100,11 @@ export function notesDialog(p, email) {
 }
 
 export function detail(p) {
-  const doi = doiKey(p.doi)
-  const source = /^10\.\d{4,9}\/\S+$/i.test(doi)
-    ? `<a class="doi" href="https://doi.org/${esc(encodeURI(doi))}" target="_blank" rel="noopener noreferrer">${esc(doi)} ${icon("ExternalLink",15)}</a>` : ""
-  const pubmed = /^\d+$/.test(p.pmid) ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/" target="_blank" rel="noopener noreferrer">PubMed ${icon("ExternalLink",15)}</a>` : ""
   const notes = Object.entries(noteFields).filter(([key]) => p[key])
   const text = p.pages?.some(Boolean)
   show("Paper details", `<div class="detail">
     ${cover(p)}<h2>${esc(p.title)}</h2><p>${esc(cite(p))}</p>
-    <div class="links">${source} ${pubmed}</div>
+    <div class="links">${citationLinks(p)}</div>
     <div class="detail-actions">
       ${p.pdf ? button("pdf","Open PDF","FileText","primary",p.id)
         : p.sample ? "" : `<label class="btn outline attach">${icon("FilePlus2")}Attach PDF
@@ -147,6 +144,7 @@ export function exportDialog(count) {
 export function guide(state) {
   show("Quick guide", `<div class="detail">
     <h3>Start a library</h3><p>Add a PDF or import references. Your first import opens My library. Switch back to the examples from the bottom of the sidebar.</p>
+    <h3>Find papers online</h3><p>Log in and choose Find papers. Search one database by title or DOI and tick the papers you want. This saves citations and available abstracts. You can attach a PDF later.</p>
     <h3>Match a PDF to a reference</h3><p>Open the reference and choose Attach PDF. Check the title first. This keeps your citation and notes.</p>
     <h3>Read and compare</h3><p>Open a paper to correct its details and take notes. Choose Select, mark up to ${state.plan.compare} papers and click Compare. Use Find to check a phrase against the source text.</p>
     <h3>Check before removing</h3><p>Two records can share a title and still describe different publications. Review both originals first. You can restore papers from Trash.</p>

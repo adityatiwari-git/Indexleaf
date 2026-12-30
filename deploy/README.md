@@ -21,6 +21,12 @@ Use a fresh test database and practice documents. There is no automatic upload o
 
 The host must terminate HTTPS and replace the forwarded protocol header. Keep the worker behind that proxy. Do not expose a gunicorn worker directly. Never put real secrets in this repository.
 
+## Online search in a preview
+
+Configure `INDEXLEAF_CONTACT_EMAIL` with a project contact for NCBI and Crossref. Set `NCBI_API_KEY` or `OPENALEX_API_KEY` in the host's secret store only if needed. These settings stay on the server. Search needs outbound HTTPS to `eutils.ncbi.nlm.nih.gov`, `api.crossref.org` and `api.openalex.org`. Use public search terms when testing. See the [search guide](../README.md#find-a-paper-online).
+
+The preview runs a single worker. Its request pacing and account search limits are held in memory. Coordinate these limits across processes before adding workers or replicas. Avoid recording outbound query strings and authorization headers in diagnostics.
+
 ## Optional Render configuration
 
 The [Blueprint](render.yaml) describes a free preview service and a separate free database in Singapore. It turns off automatic service deployments and disables external database connections. The free database has a limited lifetime and no managed backups. Check [Render's free plan constraints](https://render.com/docs/free) before use.

@@ -135,12 +135,14 @@ class PlanTests(TestCase):
         rows[0]["notes"] = "<script>doSomething()</script>"
         rows[1]["pages"] = []
         rows[1]["abstract"] = "A second visit"
+        rows[1]["openalex"] = "W1000"
         change(self.client, papers=rows)
         response = self.report(rows[::-1])
         self.assertContains(response, "&lt;script&gt;")
         self.assertNotContains(response, "<script>")
         self.assertContains(response, "Page 2")
         self.assertContains(response, "Abstract")
+        self.assertContains(response, "OpenAlex W1000")
         self.assertContains(response, "<mark>Second</mark>")
         self.assertLess(response.content.index(b"Paper 1"), response.content.index(b"Paper 0"))
         self.assertIn("attachment", response["Content-Disposition"])

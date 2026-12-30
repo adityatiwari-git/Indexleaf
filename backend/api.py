@@ -9,10 +9,12 @@ from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.cache import never_cache
 from rest_framework import serializers
-from rest_framework.decorators import api_view, parser_classes
+from rest_framework.decorators import api_view, parser_classes, throttle_classes
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
+from . import discovery
 from .models import Library, Paper
 from .plans import PLANS, plan_for
 
@@ -46,6 +48,7 @@ class Preferences(serializers.Serializer):
 class PaperData(serializers.Serializer):
     id = serializers.RegexField(KEY)
     title = serializers.CharField(max_length=5000)
+    openalex = serializers.RegexField(r"^W[0-9]{1,20}\Z", required=False, allow_blank=True)
     status = serializers.ChoiceField(["Unread", "Reading", "Read"])
     added = serializers.IntegerField(min_value=0)
     sample = serializers.BooleanField(default=False)
@@ -171,6 +174,33 @@ def check_tab(request):
     expected = request.headers.get("X-Indexleaf-User")
     if expected is not None and expected != str(request.user.pk):
         raise PermissionDenied("Your account changed. Reload the library.")
+
+
+class SearchRate(UserRateThrottle):
+    scope = "paper_search"
+    rate = "15/min"
+
+
+@never_cache
+@api_view(["POST"])
+@parser_classes([FormParser, JSONParser])
+@throttle_classes([SearchRate])
+def search_papers(request):
+    check_tab(request)
+    fields = request.data
+    if not hasattr(fields, "get"):
+        return Response({"detail": "Enter a search and choose a database."}, status=400)
+    source = fields.get("source")
+    text = fields.get("query")
+    if not isinstance(source, str) or source not in discovery.SOURCES:
+        return Response({"detail": "Choose PubMed, Crossref or OpenAlex."}, status=400)
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 240 or not text.strip().isprintable():
+        return Response({"detail": "Enter a search of up to 240 characters."}, status=400)
+    try:
+        papers = discovery.search(source, text.strip())
+    except discovery.SearchError as exc:
+        return Response({"detail": str(exc)}, status=exc.status)
+    return Response({"papers": papers})
 
 
 @never_cache

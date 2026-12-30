@@ -40,6 +40,7 @@ export function planPanel(state, reason = "") {
         ${row("Personal papers", names.map(n => plans[n].papers))}
         ${row("Compare at once", names.map(n => plans[n].compare))}
         ${row("Notes & collections", ["This tab", "Saved", "Saved"])}
+        ${row("Online search", ["—", "Yes", "Yes"])}
         ${row("Saved projects", ["—", "Yes", "Yes"])}
         ${row("Comparison reports", ["—", "—", "Yes"])}
       </tbody>

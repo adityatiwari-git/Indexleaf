@@ -79,9 +79,15 @@ export async function read(table, key) {
   return (await request("/api/documents/" + encodeURIComponent(key) + "/")).blob()
 }
 
-async function post(path, body) {
+async function post(path, body, signal) {
   const token = document.querySelector("#logout-form input").value
-  return request(path, {method:"POST", body, headers:{"X-CSRFToken":token}})
+  return request(path, {method:"POST", body, signal, headers:{"X-CSRFToken":token}})
+}
+
+export async function searchPapers(source, query, signal) {
+  const body = new URLSearchParams({source, query})
+  const response = await post("/api/search/", body, signal)
+  return (await response.json()).papers
 }
 
 export async function comparisonReport(ids, phrase) {

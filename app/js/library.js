@@ -50,7 +50,10 @@ export function sidebar(state) {
       <h3>Library</h3>${nav("all")}${nav("stars")}${nav("reading")}
       <button class="nav-item" data-do="projects">${icon("Files",19)}Saved projects
         <span class="total">${state.email ? state.settings.projects?.length || "" : icon("Lock",14)}</span></button>
-      <h3>Tools</h3>${nav("compare")}${nav("insights")}${nav("duplicates")}
+      <h3>Tools</h3>
+      <button class="nav-item" data-do="discover">${icon("Search",19)}Find papers
+        ${state.email ? "" : `<span class="total">${icon("Lock",14)}</span>`}</button>
+      ${nav("compare")}${nav("insights")}${nav("duplicates")}
       <h3>Collections ${collections ? tool("new-folder", "Plus", "New collection") : ""}</h3>
       ${collections || button("new-folder", "New collection", "Plus", "light")}
     </nav>

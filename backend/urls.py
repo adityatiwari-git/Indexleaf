@@ -57,6 +57,7 @@ urlpatterns = [
     path("logout/", LogoutView.as_view()),
     path("api/session/", session),
     path("api/library/", api.library),
+    path("api/search/", api.search_papers),
     path("api/reports/comparison/", api.comparison_report),
     path("api/documents/<str:key>/", api.document),
     re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs)/.+|covers\.webp)$", asset),

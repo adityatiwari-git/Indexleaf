@@ -79,11 +79,12 @@ export function connectSearch(dialog, {library, remaining, destination, search, 
   const status = find(".found-status"), list = find(".found-list")
   const actions = find(".found-actions"), add = actions.querySelector("button")
   const info = actions.querySelector("small")
-  let current, rows = [], saving = false
+  let current, rows = [], saving = false, lastMeta = null
 
   function reset() {
     current?.abort()
     rows = []
+    lastMeta = null
     list.replaceChildren()
     actions.hidden = true
     submit.disabled = false
@@ -125,13 +126,24 @@ export function connectSearch(dialog, {library, remaining, destination, search, 
     }
     current = new AbortController()
     const {signal} = current
+    const chosenSource = source.value
+    const chosenQuery = query.value.trim()
     submit.disabled = true
-    status.textContent = `Searching ${sources[source.value].name}…`
+    status.textContent = `Searching ${sources[chosenSource].name}…`
     try {
-      const papers = await search(source.value, query.value.trim(), signal)
+      const response = await search(chosenSource, chosenQuery, signal)
       if (signal.aborted || !dialog.open) return
+      const papers = Array.isArray(response) ? response : (response.papers || [])
+      const total = Array.isArray(response) ? null : response.total
+      lastMeta = {
+        source: sources[chosenSource].name,
+        query: chosenQuery,
+        totalFound: Number.isInteger(total) ? total : null,
+        displayedCount: papers.length
+      }
       rows = reviewResults(papers, library)
-      status.textContent = rows.length ? `${rows.length} ${rows.length === 1 ? "result" : "results"} · ${sources[source.value].name}`
+      const totalNote = lastMeta.totalFound !== null ? ` of ${lastMeta.totalFound} total` : ""
+      status.textContent = rows.length ? `${rows.length} ${rows.length === 1 ? "result" : "results"}${totalNote} · ${sources[chosenSource].name}`
         : "No papers found. Try a shorter title or a different database."
       list.innerHTML = rows.map(resultHtml).join("")
       list.scrollTop = 0
@@ -151,7 +163,7 @@ export function connectSearch(dialog, {library, remaining, destination, search, 
     if (saving || !papers.length || papers.length > remaining) return
     saving = true
     updateCount()
-    try { await save(papers) }
+    try { await save(papers, lastMeta) }
     finally { saving = false; updateCount() }
   })
   dialog.addEventListener("close", () => current?.abort(), {once:true})

@@ -6,6 +6,7 @@ export const colors = ["#478975", "#8a71c4", "#d9953f", "#d27383", "#5397b4", "#
 const sections = {
   all: ["LibraryBig", "All papers"], stars: ["Bookmark", "Bookmarks"],
   reading: ["BookOpen", "Reading"], trash: ["Trash2", "Trash"],
+  reviews: ["ListChecks", "Reviews"],
   compare: ["Columns2", "Compare"], insights: ["ChartColumn", "Insights"],
   duplicates: ["CopyCheck", "Duplicates"]
 }
@@ -53,7 +54,7 @@ export function sidebar(state) {
       <h3>Tools</h3>
       <button class="nav-item" data-do="discover">${icon("Search",19)}Find papers
         ${state.email ? "" : `<span class="total">${icon("Lock",14)}</span>`}</button>
-      ${nav("compare")}${nav("insights")}${nav("duplicates")}
+      ${nav("reviews")}${nav("compare")}${nav("insights")}${nav("duplicates")}
       <h3>Collections ${collections ? tool("new-folder", "Plus", "New collection") : ""}</h3>
       ${collections || button("new-folder", "New collection", "Plus", "light")}
     </nav>

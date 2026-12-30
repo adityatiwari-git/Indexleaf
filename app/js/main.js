@@ -10,13 +10,17 @@ import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
+import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
+import { handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const access = JSON.parse($("#library-access").textContent)
 const signedIn = access.current !== "guest"
 const { openLibrary, read, save } = signedIn ? account : guest
 const state = { access, plan:access.plans[access.current], email:account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
-  selected: [], selecting: false, compareIds: [], pickerSearch: "", phrase: "", scope: "" }
+  selected: [], selecting: false, compareIds: [], pickerSearch: "", phrase: "", scope: "",
+  reviewsList: [], review: null, revRevision: 0, revTab: "overview", revStage: "ta", revFilter: "pending",
+  revQueueIdx: 0, revSaveStatus: "saved", revConflict: false, revExcludeOpen: "", revStudyPick: [], revDismissedDups: [] }
 const getPaper = id => state.papers.find(p => p.id === id)
 const dialog = modal.dialog
 let exporting = [], moving = [], importing = false, toastTimer, searchTimer
@@ -57,8 +61,20 @@ function report(error) {
   $(".modal-body").scrollTop = 0
 }
 
+function reviewCtx() {
+  return {
+    state, render, renderContent, notify, report, showPlans,
+    addPapersToLibrary: rows => addPapers(rows, [], { navigate: false })
+  }
+}
+
 function renderContent() {
-  const views = { compare: comparePage, insights: insightsPage, duplicates: duplicatePage }
+  const views = {
+    compare: comparePage,
+    insights: insightsPage,
+    duplicates: duplicatePage,
+    reviews: s => s.review ? reviewWorkspacePage(s) : reviewsListPage(s)
+  }
   const page = views[state.section] || collectionPage
   $("#content").innerHTML = page(state)
 }
@@ -75,7 +91,12 @@ function go(section = "all", folder = "") {
   document.body.classList.remove("drawer")
   Object.assign(state, {section, folder, search: "", status: "", limit: 48,
     selected: [], selecting: false, phrase: "", pickerSearch: "", scope: ""})
-  render()
+  if (section === "reviews" && !state.review) {
+    render()
+    loadReviewsList(state, renderContent, report)
+  } else {
+    render()
+  }
   window.scrollTo(0, 0)
 }
 
@@ -122,7 +143,7 @@ async function renameFolder(original, name) {
   else go()
 }
 
-async function addPapers(rows, files = []) {
+async function addPapers(rows, files = [], { navigate = true } = {}) {
   if (!rows.length) throw Error("No papers to add.")
   const problem = capacityMessage(state, rows.length)
   if (problem) throw Object.assign(Error(problem), {code:"paper_limit"})
@@ -137,8 +158,10 @@ async function addPapers(rows, files = []) {
   state.compareIds = []
   state.projectId = ""
   state.sort = "Date added"
-  go()
+  if (navigate) go()
+  else render()
   notify("Added " + papers.length + (papers.length === 1 ? " paper" : " papers"))
+  return papers
 }
 
 function findPapers() {
@@ -331,6 +354,9 @@ function ask(title, message, confirmAction, id) {
 
 async function act(action, id) {
   if (importing) return
+  if (action === "load-demo-guest" || action.startsWith("rev-")) {
+    return handleReviewAction(action, id, reviewCtx())
+  }
   const p = getPaper(id)
   const settings = state.settings
   if (action.startsWith("page-")) return p && modal.textDialog(p, Number(action.slice(5)))
@@ -441,6 +467,9 @@ async function act(action, id) {
 }
 
 async function submit(form) {
+  if (form.id.startsWith("rev-")) {
+    return handleReviewSubmit(form, reviewCtx())
+  }
   const data = Object.fromEntries(new FormData(form))
   const p = getPaper(form.dataset.id)
   switch (form.id) {
@@ -513,6 +542,27 @@ function listen() {
     if (el.id === "sort") { state.sort = el.value; renderContent() }
     if (el.id === "files") importFiles([...el.files])
     if (el.id === "attach") attachPdf(getPaper(el.dataset.id), el.files[0]).catch(report)
+    if (el.id === "rev-import-file") handleReviewImportFile(el.files[0], reviewCtx()).catch(report)
+    if (el.id === "rev-filter") { state.revFilter = el.value; state.revQueueIdx = 0; state.revExcludeOpen = ""; renderContent() }
+    if (el.id === "rev-q-mode" && state.review) { state.review = { ...state.review, questionMode: el.value }; renderContent() }
+    if (el.dataset.revCol && state.review) {
+      const key = el.dataset.revCol
+      const hidden = new Set(state.review.hiddenColumns || [])
+      if (el.checked) hidden.delete(key)
+      else hidden.add(key)
+      state.review = { ...state.review, hiddenColumns: [...hidden] }
+      renderContent()
+    }
+    if (el.dataset.revStudy) {
+      const sid = el.dataset.revStudy
+      const picked = new Set(state.revStudyPick || [])
+      if (el.checked) picked.add(sid)
+      else picked.delete(sid)
+      state.revStudyPick = [...picked]
+      const btn = $('[data-do="rev-link-study"]')
+      if (btn) btn.lastChild.textContent = `Link selected (${state.revStudyPick.length})`
+    }
+    if (el.dataset.evRec) handleEvidenceCellChange(el, reviewCtx()).catch(report)
     if (el.dataset.pick) {
       const id = el.dataset.pick
       if (el.checked && !canCompare(state.compareIds.length + 1)) {
@@ -529,6 +579,7 @@ function listen() {
   document.addEventListener("keydown",event => {
     if (dialog.open) return
     if (event.key === "Escape") document.body.classList.remove("drawer")
+    if (handleScreeningShortcut(event, reviewCtx())) return
     if (event.key === "/" && !event.target.matches("input,textarea,select")) {
       event.preventDefault()
       $("#search").focus()

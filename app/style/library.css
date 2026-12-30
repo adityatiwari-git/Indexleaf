@@ -5,6 +5,7 @@
   --ink:#192c28; --text:#344741; --muted:#64726e; --line:#e0e6e3; --side:#f5f8f6;
   --green:#12614f; --dark:#0f4d40; --mint:#e2f0e9; --gray:#eef2f0;
   --sidebar:clamp(222px,17.8vw,266px); --pad:clamp(26px,3.1vw,60px);
+  --ease:cubic-bezier(.22,1,.36,1); --t-fast:120ms; --t-view:165ms; --t-dialog:185ms; --t-drawer:220ms;
   font-family:DM,Arial,sans-serif; color:var(--ink); background:#fff; font-size:100%;
 }
 * {box-sizing:border-box}
@@ -12,8 +13,15 @@ body,h1,h2,h3,p {margin:0}
 body {min-width:310px; -webkit-font-smoothing:antialiased}
 button,input,select,textarea {font:inherit;color:inherit}
 button {display:inline-flex;justify-content:center;align-items:center;gap:8px;border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
-button,.btn,.tool,a {transition:background .14s,color .14s,border-color .14s,box-shadow .14s}
+a.btn {display:inline-flex;justify-content:center;align-items:center;gap:8px;text-decoration:none}
+button,.btn,.tool,a {transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease),opacity var(--t-fast) var(--ease)}
 select {cursor:pointer}
+@keyframes il-fade-in {from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes il-dialog-in {from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+dialog[open] {animation:il-dialog-in var(--t-dialog) var(--ease)}
+@media (prefers-reduced-motion: reduce) {
+  *,*::before,*::after {animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+}
 p {color:var(--muted);line-height:1.56}
 small {font-size:.875rem;line-height:1.46;color:var(--muted);display:block}
 h1,h2,h3,b,strong {font-weight:650}

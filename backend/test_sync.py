@@ -22,7 +22,7 @@ class SessionUpdates(TestCase):
 
     def test_two_sessions_detect_a_change_and_reject_stale_writes(self):
         before = self.second.get("/api/session/").json()
-        self.assertEqual(before, {"id": self.user.pk, "plan": "free", "revision": 0})
+        self.assertEqual(before, {"id": self.user.pk, "plan": "free", "revision": 0, "emailVerified": False})
         change(self.first, papers=[paper("Garden study")])
         check = self.second.get("/api/session/")
         self.assertEqual(check.json()["revision"], 1)

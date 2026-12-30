@@ -6,6 +6,7 @@ import { doiKey, statuses } from "./analysis.js"
 import { toCsv, toRis } from "./references.js"
 import { readBatch } from "./imports.js"
 import { readPdf } from "./pdf.js"
+import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
@@ -31,7 +32,17 @@ function showPlans(reason = "") {
   modal.show("Plans and usage", planPanel(state, reason), "plans-dialog")
 }
 
+function checkUpdates(changed, plan = access.current) {
+  if (!changed && plan === access.current) return
+  const notice = $("#sync-notice")
+  notice.querySelector("span").textContent = changed
+    ? "Another session saved changes. Copy any unsaved edits before reloading."
+    : "Your plan has changed. Reload to see your new limits."
+  notice.hidden = false
+}
+
 function report(error) {
+  if (error.status === 409) checkUpdates(true)
   if (error.code === "paper_limit") return showPlans(error.message)
   console.error(error)
   const message = error.name === "QuotaExceededError"
@@ -130,6 +141,23 @@ async function addPapers(rows, files = []) {
   notify("Added " + papers.length + (papers.length === 1 ? " paper" : " papers"))
 }
 
+function findPapers() {
+  if (!signedIn) return showPlans("Log in or create a free account to search PubMed, Crossref and OpenAlex.")
+  const {remaining} = usage(state)
+  if (!remaining) return showPlans(capacityMessage(state, 1))
+  const destination = !state.settings.sample && state.section === "folder" ? state.folder : "My library"
+  modal.show("Find papers", searchForm(), "discovery")
+  connectSearch(dialog, {
+    library:state.papers, remaining, destination, search:account.searchPapers,
+    async save(papers) {
+      importing = true
+      try { await addPapers(papers) }
+      catch (error) { report(error) }
+      finally { importing = false }
+    }
+  })
+}
+
 async function attachPdf(paper, file) {
   if (!paper) throw Error("Paper not found.")
   if (paper.sample) throw Error("Attach PDFs to personal papers only.")
@@ -176,7 +204,7 @@ async function chooseGuestPapers() {
   if (!remaining) return showPlans(capacityMessage(state, 1))
   const local = await guest.openLibrary(access.plans.guest.papers)
   guestChoices = copyCandidates(local.papers, state.papers)
-  modal.show("Copy guest papers", copyForm(guestChoices, remaining))
+  modal.show("Copy guest papers", copyForm(guestChoices, remaining, access.hosted))
 }
 
 async function copyGuestPapers(form) {
@@ -314,6 +342,7 @@ async function act(action, id) {
     case "nav": return go(id)
     case "folder": return go("folder", folders(state)[Number(id)])
     case "guide": return modal.guide(state)
+    case "reload-library": return location.reload()
     case "plans": return showPlans()
     case "copy-guest": return chooseGuestPapers()
     case "report": return downloadReport()
@@ -346,6 +375,7 @@ async function act(action, id) {
       return renderContent()
     case "clear": state.status = state.search = ""; return render()
     case "more-results": state.limit += 48; return renderContent()
+    case "discover": return findPapers()
     case "add": case "manual": case "paste":
       if (!usage(state).remaining) return showPlans(capacityMessage(state, 1))
       if (action === "manual") return modal.metadataDialog(state)
@@ -514,13 +544,13 @@ function listen() {
 }
 
 try {
-  account.watchSession()
+  account.watchSession(checkUpdates)
   Object.assign(state, await openLibrary(state.plan.papers))
   listen()
   render()
 } catch (error) {
   $("#content").innerHTML = state.email
-    ? '<h1>Library unavailable</h1><p>Check the local server and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'
+    ? '<h1>Library unavailable</h1><p>Check your connection and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'
     : '<h1>Guest library unavailable</h1><p>Allow browser storage or <a href="/login/">log in</a> to open an account.</p>'
   console.error(error)
 }

@@ -30,6 +30,7 @@ Click the paper count in the sidebar to see the current plan. The 12 practice ci
 | Personal papers, including Trash | 3 | 30 | 500 |
 | Papers in one comparison | 2 | 4 | 20 |
 | New notes and collection changes | This tab | Saved | Saved |
+| Search PubMed, Crossref and OpenAlex | No | Yes | Yes |
 | Named comparison projects | No | Yes | Yes |
 | Printable comparison report | No | No | Yes |
 
@@ -50,7 +51,28 @@ To keep your guest notes, stay in the same tab. Save any open edits, register or
 
 Guest notes and collection changes survive a reload in the same tab. After the tab closes, a new session starts with your previous stored annotations, if any. An export provides another way to keep temporary notes. Keep exports and PDFs private.
 
-This build runs locally. It has no cloud sync, shared workspaces, email verification or email password recovery. A trusted operator who controls this computer can reset a local password with `python run.py changepassword reader@example.org` in the project environment, substituting the account's email. Keep the development server on your own machine.
+The standard launcher runs on this computer. Only **Find papers** needs an online database. Signed-in sessions on the same server share a single account library. Indexleaf checks for changes when you return to a tab and every 45 seconds while a signed-in tab is visible. If another session has saved changes, copy any unsaved text and choose **Reload library**. A stale save cannot overwrite newer work.
+
+A [separate deployment guide](deploy/README.md) describes the optional invitation-only PostgreSQL preview. Your local data stays on this computer unless you deliberately transfer it. Shared workspaces, email verification and email recovery are future work. A trusted operator who controls this computer can reset a local password with `python run.py changepassword reader@example.org` in the project environment, substituting the account's email. Keep the development server on your own machine.
+
+## Find a paper online
+
+1. Sign in. Open **Find papers** in the sidebar or **Add papers → Find papers online**.
+2. Choose **PubMed** and enter `33782057`. Click **Search**. Check the title and open **Abstract**.
+3. Tick the paper and click **Add 1 paper**. Open the saved reference to take notes or attach your own PDF.
+4. Open **Find papers** again. Choose **Crossref** or **OpenAlex** and search for `10.1136/bmj.n71`. The matching DOI should be marked **In library**.
+
+All three databases accept a title or DOI. PubMed also takes a PMID or PubMed link. OpenAlex takes a work ID such as `W3118615836`. Crossref title searches cover journal articles, conference papers, posted content and book chapters. A DOI lookup goes straight to the record. You can select several results at once. If you open the search inside a personal collection, the papers go into that collection.
+
+Search returns up to ten citations. Abstracts depend on the source. Check the citation and original publication before quoting. A match on DOI, PMID or OpenAlex ID prevents a repeat import from the results. A similar title is only a prompt to review. Papers in Trash can be restored. To add full text, open the paper and choose **Attach PDF**.
+
+### What goes online
+
+Indexleaf sends the search terms or identifier to the selected database only when you press **Search**. For a PubMed keyword search it also requests the matching records by ID. Your account email, library, notes and PDFs stay out of these requests. The search box at the top of the library still works offline. Avoid putting confidential details in an online search. See the [NCBI disclaimer and copyright notice](https://www.ncbi.nlm.nih.gov/home/about/policies/).
+
+For local testing you can start without any keys. The server allows 15 searches per account per minute. Each database has its own usage limits. If a source is busy, wait or choose another. Indexleaf leaves your library unchanged until you click **Add**.
+
+If you run a shared instance, set `INDEXLEAF_CONTACT_EMAIL` to the operator's contact address for NCBI and Crossref. Optional `NCBI_API_KEY` and `OPENALEX_API_KEY` values belong in the server environment. Restart after changing them. Indexleaf reads operating system variables directly. Keep keys out of the repository and browser. See the [NCBI guidelines](https://www.ncbi.nlm.nih.gov/books/NBK25497/), [Crossref access documentation](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/) and [OpenAlex API limits](https://developers.openalex.org/how-to-use-the-api/rate-limits-and-authentication).
 
 ## Try it with the practice papers
 
@@ -74,11 +96,12 @@ Local operators control their own data and code. These limits demonstrate the pr
 
 ## What you can do
 
+- Search public databases from a signed-in account and save selected citations with their available abstracts.
 - Import PDFs, RIS, NBIB, BibTeX, CSV, TSV and Indexleaf backups. You can also paste references or add a citation by hand.
 - Organise papers by collection, bookmark and reading status. Move papers to Trash and restore them later.
 - Record the question, methods, findings and limitations of each study. Compare papers side by side and jump from a matching passage to the page in its PDF.
 - Search titles, citation details and notes. In Compare and Insights, search for a phrase in extracted text. PDF.js extracts text in the browser. In account mode, the local server saves the text and the original PDF.
-- Explore counts by year, journal, reading status and title terms. Review possible duplicates by DOI, PubMed ID or normalised title. You decide which records to keep.
+- Explore counts by year, journal, reading status and title terms. Review possible duplicates by DOI, PubMed ID, OpenAlex ID or normalised title. You decide which records to keep.
 - Export selected papers or the current view as CSV, RIS or an Indexleaf JSON backup.
 
 ## Code and tests
@@ -87,7 +110,7 @@ Start with [the study guide](ANTIGRAVITY.md). The interface uses plain HTML, CSS
 
 The default `data/` folder holds the SQLite database, uploaded files and a private session key. Git ignores this directory. Stop the server before making a full copy and keep the folder together. To use a different location, set `INDEXLEAF_DATA` to a private directory outside `app/`. Setting `INDEXLEAF_NO_BROWSER=1` skips opening a browser.
 
-For a separate PostgreSQL database, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files.
+To test the local app with a separate PostgreSQL database and files on disk, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files. The hosted profile instead keeps PDF bytes in the same database as the paper records, so the two profiles should never share a database.
 
 Run tests in the activated Python environment. On Windows you can use `.venv\Scripts\python.exe` in place of `python`. The JavaScript tests need Node.js 22 or newer.
 

@@ -34,6 +34,7 @@ You should get one match, `pageIndex` equal to 1, the label `Page 2` and the wor
 | Register | `Register.form_valid` in `backend/accounts.py` | Django creates the user, starts a session and redirects to the library. |
 | Log in | `SignInForm` in `backend/accounts.py` | Django checks the email and password. The library page gets the signed-in account from the session. |
 | Save notes | `submit` in `main.js` | `update` saves via `storage.js` for a guest or `account.js` for a signed-in reader. A note edit leaves the PDF untouched. |
+| Find papers | `findPapers` in `main.js` | `connectSearch` in `discovery.js` sends a query via `account.js`. Only the selected records reach `addPapers`. |
 | Search the library | `filterPapers` in `analysis.js` | Checks citation fields and notes. `collectionPage` in `library.js` draws the matching cards. |
 | Compare | `comparePage` in `tools.js` | Each paper gets a column. `findInText` provides the excerpts. `evidence` draws the page links. |
 | Duplicates | `duplicates` in `analysis.js` | A map records earlier papers with the same key. Each matching pair gets one entry and a list of reasons. |
@@ -58,6 +59,23 @@ On Windows, run this from the project folder after starting the app once.
 3. In `app/js/storage.js`, find the second check inside the IndexedDB transaction. Imagine two tabs try to use the last slot.
 4. For a free account, read `apply_changes` in `backend/api.py`. Why does changing a note still work when a library has 31 papers?
 5. In `backend/test_plans.py`, find the tests for a downgrade, a report requested by a free account and a mixed batch of additions and deletions. Run them with `python run.py test backend.test_plans`.
+
+## How do three databases fit in one library?
+
+Open **Find papers** while signed in. Search for `10.1136/bmj.n71` in OpenAlex, save the result and search for `33782057` in PubMed. The two numbers point to the same paper. Find the line that labels the result **In library**.
+
+1. Read `searchPapers` in `app/js/account.js`. Which two fields does it send to Django?
+2. In `backend/api.py`, find `search_papers`. The server checks the session and input before it calls a database.
+3. Read `pubmed` in `backend/discovery.py`. A title needs a list of matching IDs first. A PMID skips that step.
+4. Compare `pubmed_records` and `openalex_record` in `backend/citations.py`. Both produce a title, authors and identifiers. Find where the OpenAlex abstract gets put back in word order.
+5. Read `reviewResults` in `app/js/discovery.js`. Explain why a shared title deserves a warning while a matching DOI disables the checkbox.
+6. Run `python run.py test backend.test_discovery` and `node --test tests/discovery.test.js`. Both use local examples. Predict the result of changing a DOI before you run the tests.
+
+## What happens if the same library is open twice?
+
+Sign into one test account in two browser profiles at the same local address. Edit a paper in the first profile and return to the second. Look for the reload message. Before reloading, try to change the same paper using the old version. Your first edit should survive.
+
+Follow `watchSession` in `app/js/account.js`, `session` in `backend/urls.py` and `apply_changes` in `backend/api.py`. The revision is a number that increases on every successful save. Find where the database checks it. Run `python run.py test backend.test_sync` to see the tests.
 
 ## One change worth making yourself
 

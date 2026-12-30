@@ -1,0 +1,44 @@
+/* The search controls and selection stay visible while the results scroll. */
+dialog.discovery {width:790px}
+.discovery .modal-body {display:flex;flex-direction:column;min-height:0;padding-bottom:19px}
+.discovery button:disabled {cursor:default;opacity:.56}
+#paper-search {display:grid;grid-template-columns:144px minmax(0,1fr) auto;gap:9px;align-items:center}
+#paper-search input,#paper-search select {height:43px;margin:0;min-width:0}
+#paper-search .btn {height:43px}
+.search-privacy {margin:10px 0 15px;font-size:.82rem}
+.search-privacy a {display:inline-block;margin-left:3px}
+.found-status {font-size:.88rem;color:var(--dark);font-weight:600;background:var(--side);padding:10px 13px;border-radius:8px}
+.search-error {color:#932f21;background:#fff4ef}
+.found-list {list-style:none;overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:0 6px;margin:0;scrollbar-gutter:stable}
+.found-list:not(:empty) {min-height:130px}
+.found-list li {padding:17px 0}
+.found-list li+li,.found-actions {border-top:1px solid var(--line)}
+.found-title {display:grid;align-items:start;grid-template-columns:19px 1fr auto;gap:12px;cursor:pointer}
+.found-title span {font-size:1.02rem;line-height:1.37;letter-spacing:-.012em}
+.discovery .found-title input[type=checkbox] {width:18px;height:18px;margin:2px 0 0;accent-color:var(--green);cursor:pointer;padding:0}
+.found-title:has(:disabled),.found-title input:disabled {cursor:default}
+.found-title:has(:checked) span {color:var(--green)}
+.found-badge {color:var(--dark);font-size:.78rem;background:var(--mint);border-radius:5px;padding:3px 8px}
+.found-meta {margin:5px 0 0 31px}
+.found-meta small {line-height:1.5}
+.found-meta .links {font-size:.83rem;margin:7px 0 6px;gap:7px 16px}
+.found-meta a {max-width:100%}
+.found-meta .icon {vertical-align:-2px}
+.found-meta details {font-size:.875rem;line-height:1.55}
+.found-meta p {white-space:pre-line;color:var(--text);margin:6px 0 0}
+.found-actions:not([hidden]) {display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:15px}
+.found-actions small {min-width:0}
+@media(max-width:600px) {
+  #paper-search {grid-template-columns:1fr auto}
+  #paper-search input {grid-row:1;grid-column:1/-1}
+  .found-title {grid-template-columns:19px 1fr;gap:6px 9px}
+  .found-title span {font-size:.96rem}
+  .found-badge {grid-column:2;justify-self:start}
+  .found-meta {margin-left:28px}
+  .found-list {scrollbar-gutter:auto}
+  .found-actions small {font-size:.8rem}
+}
+@media(max-height:550px) {
+  .discovery .modal-body {display:block}
+  .found-actions:not([hidden]) {position:sticky;bottom:0;background:white;padding:8px 0}
+}

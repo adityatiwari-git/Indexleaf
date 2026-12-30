@@ -15,7 +15,8 @@
       <div class="cover" aria-hidden="true"><i style="--x:{% if register %}1{% else %}0{% endif %};--y:{% if register %}1{% else %}0{% endif %}"></i></div>
       <div class="auth-body">
         <h1>{% if register %}Create an account{% else %}Welcome back{% endif %}</h1>
-        <p>{% if register %}Keep 30 papers, compare 4 at once and save projects on this computer.{% else %}Log in to your library on this computer.{% endif %}</p>
+        <p>{% if register %}Keep 30 papers, compare 4 at once and save projects.{% else %}Log in to your research library.{% endif %}</p>
+        {% if hosted %}<small class="guest-copy-hint">Private test server. Use practice papers only. Account data and PDFs are stored on the server.</small>{% endif %}
         {% if limited %}
           <p class="auth-error" role="alert">Too many attempts. Try again in five minutes.</p>
         {% else %}

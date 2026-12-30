@@ -23,6 +23,8 @@ def local_secret():
 
 SECRET_KEY = os.environ.get("INDEXLEAF_SECRET_KEY") or local_secret()
 DEBUG = False
+HOSTED = False
+SIGNUP_CODE = ""
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 ROOT_URLCONF = "backend.urls"
 INSTALLED_APPS = [

@@ -15,6 +15,7 @@ export function citation(source) {
     year: year.match(/\b(?:1[5-9]|20|21)\d{2}\b/)?.[0] || "",
     journal: pick("journal", "sourcetitle", "journalbook", "publication", "jt", "jo", "jf", "ta", "t2", "booktitle"),
     doi: doiKey(doi), pmid: pick("pmid", "pubmedid"),
+    openalex: pick("openalex", "openalexid").toUpperCase().match(/^W[0-9]{1,20}$/)?.[0] || "",
     abstract: pick("abstract", "ab", "n2")
   }
 }
@@ -109,7 +110,7 @@ export function parseReferences(raw) {
 }
 
 export function toCsv(papers) {
-  const fields = ["title", "authors", "year", "journal", "doi", "pmid", "source", "folder",
+  const fields = ["title", "authors", "year", "journal", "doi", "pmid", "openalex", "source", "folder",
     "status", "star", "abstract", ...Object.keys(noteFields)]
   function cell(value) {
     let s = String(value ?? "")

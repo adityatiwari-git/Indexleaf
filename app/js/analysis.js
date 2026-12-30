@@ -16,7 +16,7 @@ const searchTextCache = new WeakMap()
 function searchText(p) {
   let text = searchTextCache.get(p)
   if (text === undefined) {
-    text = normalize([p.title, p.year, p.journal, p.doi, p.pmid, p.authors,
+    text = normalize([p.title, p.year, p.journal, p.doi, p.pmid, p.openalex, p.authors,
       p.folder, p.abstract, ...Object.keys(noteFields).map(key => p[key])].join(" "))
     searchTextCache.set(p, text)
   }
@@ -57,7 +57,7 @@ export function duplicates(papers, ignored = []) {
   for (const p of papers) {
     const title = normalize(p.title)
     const pmid = String(p.pmid ?? "").trim()
-    const keys = [["DOI", doiKey(p.doi)], ["PMID", pmid], ["Title", title.length >= 12 && title]]
+    const keys = [["DOI", doiKey(p.doi)], ["PMID", pmid], ["OpenAlex", p.openalex], ["Title", title.length >= 12 && title]]
     for (const [reason, value] of keys) {
       if (!value) continue
       const key = reason + "|" + value

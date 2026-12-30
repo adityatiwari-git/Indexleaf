@@ -54,7 +54,7 @@
       <tbody>
         {% for p in papers %}
           <tr>
-            <th scope="row">{{ forloop.counter }}. {{ p.title }}<small>{{ p.authors }}{% if p.year %} ({{ p.year }}){% endif %}</small><small>{{ p.journal }}</small>{% if p.doi %}<small>DOI {{ p.doi }}</small>{% endif %}{% if p.pmid %}<small>PMID {{ p.pmid }}</small>{% endif %}</th>
+            <th scope="row">{{ forloop.counter }}. {{ p.title }}<small>{{ p.authors }}{% if p.year %} ({{ p.year }}){% endif %}</small><small>{{ p.journal }}</small>{% if p.doi %}<small>DOI {{ p.doi }}</small>{% endif %}{% if p.pmid %}<small>PMID {{ p.pmid }}</small>{% endif %}{% if p.openalex %}<small>OpenAlex {{ p.openalex }}</small>{% endif %}</th>
             <td>{{ p.question|default:"—" }}</td><td>{{ p.method|default:"—" }}</td><td>{{ p.findings|default:"—" }}</td><td>{{ p.limits|default:"—" }}</td>
           </tr>
         {% endfor %}

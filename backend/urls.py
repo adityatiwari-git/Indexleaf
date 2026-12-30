@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.auth.views import LogoutView
+from django.db import DatabaseError
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.urls import path, re_path
@@ -9,19 +10,34 @@ from django.views.static import serve
 from . import api
 from .accounts import Register, SignIn
 from .plans import PLANS, plan_for
+from .models import Library
 
 
 @never_cache
 @require_safe
 def home(request):
-    access = {"current": plan_for(request.user), "plans": PLANS}
+    access = {"current": plan_for(request.user), "plans": PLANS, "hosted": settings.HOSTED}
     return render(request, "index.html", {"access": access})
 
 
 @never_cache
 @require_safe
 def session(request):
-    return JsonResponse({"id": request.user.pk})
+    user = request.user
+    if not user.is_authenticated:
+        return JsonResponse({"id": None})
+    revision = Library.objects.filter(owner=user).values_list("revision", flat=True).first()
+    return JsonResponse({"id": user.pk, "revision": revision or 0, "plan": plan_for(user)})
+
+
+@never_cache
+@require_safe
+def health(request):
+    try:
+        Library.objects.exists()
+    except DatabaseError:
+        return JsonResponse({"ready": False}, status=503)
+    return JsonResponse({"ready": True})
 
 
 def asset(request, path):
@@ -35,11 +51,13 @@ def asset(request, path):
 urlpatterns = [
     path("", home),
     path("index.html", home),
+    path("healthz/", health),
     path("login/", never_cache(SignIn.as_view())),
     path("register/", never_cache(Register.as_view())),
     path("logout/", LogoutView.as_view()),
     path("api/session/", session),
     path("api/library/", api.library),
+    path("api/search/", api.search_papers),
     path("api/reports/comparison/", api.comparison_report),
     path("api/documents/<str:key>/", api.document),
     re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs)/.+|covers\.webp)$", asset),

@@ -1,3 +1,5 @@
+import { doiKey } from "./analysis.js"
+
 // Everything imported from files or typed into a form passes through esc().
 export function esc(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
@@ -36,6 +38,19 @@ export function blank(title, line, action = "", symbol = "BookOpen") {
 
 export function cite(p) {
   return [p.authors, p.year, p.journal].filter(Boolean).join(" · ") || "Details not entered"
+}
+
+// Never use a link supplied by a paper. Build it from the identifier.
+export function citationLinks(p) {
+  const link = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${icon("ExternalLink",14)}</a>`
+  const doi = doiKey(p.doi)
+  const links = []
+  if (/^10\.\d{4,9}\/\S+$/.test(doi)) {
+    links.push(link("https://doi.org/" + doi.split("/").map(encodeURIComponent).join("/"), doi))
+  }
+  if (/^[0-9]+$/.test(p.pmid)) links.push(link(`https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/`, "PubMed"))
+  if (/^W[0-9]{1,20}$/.test(p.openalex)) links.push(link("https://openalex.org/" + p.openalex, "OpenAlex"))
+  return links.join(" ")
 }
 
 export function download(filename, contents, type) {

@@ -55,10 +55,19 @@ export function sidebar(state) {
       <button class="nav-item" data-do="guide">${icon("CircleHelp",19)}Quick guide</button>
       <button class="switch" data-do="switch">
         <span class="tile">${icon(state.settings.sample ? "BookCopy" : "HardDrive", 20)}</span>
-        <span>${state.settings.sample ? "Sample library" : "My library"}<small>On this device</small></span>
+        <span>${state.settings.sample ? "Sample library" : "My library"}<small>${state.email ? "Account library" : "Guest · This browser"}</small></span>
         ${icon("ChevronsUpDown", 16)}
       </button>
     </footer>`
+}
+
+function accountLinks(email) {
+  if (!email) return `<div class="account-links">
+    <a href="/login/">Log in</a>
+    <a class="register" href="/register/">Register</a></div>`
+  return `<div class="account-links">
+    <span class="user-email cut" title="${esc(email)}">${esc(email)}</span>
+    <button type="submit" form="logout-form">Log out</button></div>`
 }
 
 export function topbar(state) {
@@ -72,7 +81,8 @@ export function topbar(state) {
     <div class="row actions">
       ${button("export", "Export", "Download", "outline export")}
       ${button("add", "Add papers", "Plus", "primary")}
-    </div>`
+    </div>
+    ${accountLinks(state.email)}`
 }
 
 function paperCard(p, state, selectedSet) {

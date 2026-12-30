@@ -44,7 +44,7 @@ export function moveDialog(state) {
 }
 
 export function addDialog(state) {
-  show("Add papers", `<p>${state.settings.sample ? "New papers go to My library, separate from the examples." : "Your files stay in this browser."}</p>
+  show("Add papers", `<p>${state.settings.sample ? "New papers go to My library, separate from the examples." : state.email ? "New papers are saved to your account on this computer." : "Your files stay in this browser."}</p>
     <label class="drop" id="drop">
       ${icon("Upload", 28)}<b>Choose files or drop them here</b>
       <small>PDF, RIS, NBIB, BibTeX, CSV, TSV or Indexleaf backup</small>
@@ -135,13 +135,13 @@ export function exportDialog(count) {
     <p class="sub">A backup includes notes, paper details and extracted text. Keep your original PDFs separately.</p>`)
 }
 
-export function guide() {
+export function guide(email) {
   show("Quick guide", `<div class="detail">
     <h3>Start a library</h3><p>Add a PDF or import references. Your first import opens My library. Switch back to the examples from the bottom of the sidebar.</p>
     <h3>Match a PDF to a reference</h3><p>Open the reference and choose Attach PDF. Check the title first. This keeps your citation and notes.</p>
     <h3>Read and compare</h3><p>Open a paper to correct its details and take notes. Choose Select, mark two to four papers and click Compare. Use Find to check a phrase against the source text.</p>
     <h3>Check before removing</h3><p>Two records can share a title and still describe different publications. Review both originals first. You can restore papers from Trash.</p>
-    <h3>Keep a copy</h3><p>Paper data stays in this browser on this device. Clearing site data removes it. Export a backup regularly and keep the original PDFs. Treat exports as private files.</p>
+    <h3>Keep a copy</h3><p>${email ? "Signed-in papers are stored on the computer running Indexleaf. Guest papers stay separate." : "Guest papers are available to anyone using this browser profile. Clearing site data removes them."} Export a backup regularly and keep your original PDFs.</p>
     <h3>Shortcuts</h3><p>Press / to search. Press Esc to close a window.</p>
   </div>`)
 }

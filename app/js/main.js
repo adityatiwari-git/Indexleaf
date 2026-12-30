@@ -1,4 +1,5 @@
-import { openLibrary, read, save } from "./storage.js"
+import * as guest from "./storage.js"
+import * as account from "./account.js"
 import { active, folders, results, sidebar, topbar, collectionPage, librarySections } from "./library.js"
 import { comparePage, comparisonSet, duplicatePage, insightsPage, pickerList } from "./tools.js"
 import { doiKey, statuses } from "./analysis.js"
@@ -9,7 +10,8 @@ import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 
 const $ = selector => document.querySelector(selector)
-const state = { section: "all", search: "", sort: "Date added", status: "", limit: 48,
+const { openLibrary, read, save } = account.email ? account : guest
+const state = { email: account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
   selected: [], selecting: false, compareIds: [], pickerSearch: "", phrase: "", scope: "" }
 const getPaper = id => state.papers.find(p => p.id === id)
 const dialog = modal.dialog
@@ -210,7 +212,7 @@ async function act(action, id) {
     case "all": return go()
     case "nav": return go(id)
     case "folder": return go("folder", folders(state)[Number(id)])
-    case "guide": return modal.guide()
+    case "guide": return modal.guide(state.email)
     case "switch": return modal.choices("Choose library", [
       ["personal","My library","HardDrive","",!settings.sample],
       ["examples","Sample library","BookCopy","",settings.sample]])
@@ -242,7 +244,7 @@ async function act(action, id) {
       await update({papers:[{...p, trashed:action === "trash"}]})
       state.compareIds = state.compareIds.filter(x => x !== id)
       return notify(action === "trash" ? "Moved to Trash. Restore it from the sidebar." : "Paper restored")
-    case "erase": return ask("Delete permanently?", "This removes the paper, any attached PDF and your notes from this browser.", "erase-confirm",id)
+    case "erase": return ask("Delete permanently?", "This removes the paper, any attached PDF and your notes from this library.", "erase-confirm",id)
     case "erase-confirm": return update({remove:[id]})
     case "new-folder": return modal.folderDialog()
     case "edit-folder": return modal.folderDialog(state.folder)
@@ -314,7 +316,7 @@ async function submit(form) {
       return p ? update({papers:[{...p,...data}]}) : addPapers([{...data,source:"Manual entry"}])
     case "notes-form":
       await update({papers:[{...p,...data}]})
-      return notify("Notes saved on this device")
+      return notify(state.email ? "Notes saved to your account" : "Notes saved on this device")
     case "find-text":
       state.phrase = data.term.trim()
       return renderContent()
@@ -348,6 +350,7 @@ function listen() {
   })
   dialog.addEventListener("cancel", event => { if (importing) event.preventDefault() })
   document.addEventListener("submit",event => {
+    if (event.target.id === "logout-form") return
     event.preventDefault()
     submit(event.target).catch(report)
   })
@@ -387,10 +390,13 @@ function listen() {
 }
 
 try {
+  account.watchSession()
   Object.assign(state, await openLibrary())
   listen()
   render()
 } catch (error) {
-  $("#content").innerHTML = "<h1>Library unavailable</h1><p>Enable browser storage for this site and reload the page.</p>"
+  $("#content").innerHTML = state.email
+    ? '<h1>Library unavailable</h1><p>Check the local server and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'
+    : '<h1>Guest library unavailable</h1><p>Allow browser storage or <a href="/login/">log in</a> to open an account.</p>'
   console.error(error)
 }

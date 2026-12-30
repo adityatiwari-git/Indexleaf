@@ -1,0 +1,27 @@
+from uuid import uuid4
+from django.conf import settings
+from django.db import models
+
+
+class Library(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    preferences = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=0)
+
+
+def document_path(paper, filename):
+    # Never use an uploaded filename as a storage path.
+    return f"{paper.library_id}/{uuid4().hex}.pdf"
+
+
+class Paper(models.Model):
+    library = models.ForeignKey(Library, related_name="papers", on_delete=models.CASCADE)
+    key = models.CharField(max_length=60)
+    # Preserve the existing paper format used in the UI and Indexleaf backups.
+    details = models.JSONField()
+    document = models.FileField(upload_to=document_path, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["library", "key"], name="paper_in_library")
+        ]

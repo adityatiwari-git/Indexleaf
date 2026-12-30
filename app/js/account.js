@@ -1,0 +1,77 @@
+import { sampleLibrary } from "./storage.js"
+
+// A guest uses the original IndexedDB library. Signed-in tabs use Django only.
+const id = document.body.dataset.userId
+export const email = document.body.dataset.email
+let revision = 0
+
+export function watchSession() {
+  if ("BroadcastChannel" in window) {
+    const updates = new BroadcastChannel("indexleaf-session")
+    updates.onmessage = event => {
+      if (event.data !== id) location.reload()
+    }
+    updates.postMessage(id)
+  }
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload()
+  })
+  window.addEventListener("focus", async () => {
+    try {
+      const response = await fetch("/api/session/", {cache:"no-store"})
+      if (response.ok && String((await response.json()).id ?? "") !== id) location.reload()
+    } catch {
+      // Keep unsaved text visible if the local server is temporarily offline.
+    }
+  })
+}
+
+async function request(path, options = {}) {
+  const headers = {...options.headers, "X-Indexleaf-User":id}
+  const response = await fetch(path, {...options, headers, mode:"same-origin", cache:"no-store"})
+  if (response.status === 403) {
+    location.replace("/")
+    throw Error("Sign in again to continue.")
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    const message = error?.detail || (Array.isArray(error) && error[0])
+    const problem = Error(message || "Could not save or open this item. Check the local server and try again.")
+    problem.status = response.status
+    throw problem
+  }
+  return response
+}
+
+export async function openLibrary() {
+  const data = await (await request("/api/library/")).json()
+  revision = data.revision
+  if (revision === 0) {
+    const initial = sampleLibrary(false)
+    try {
+      await save(initial)
+      return initial
+    } catch (error) {
+      // A second tab can finish setting up the same library first.
+      if (error.status === 409) return openLibrary()
+      throw error
+    }
+  }
+  return {papers:data.papers, settings:data.settings}
+}
+
+export async function read(table, key) {
+  if (table !== "files") throw Error("Expected a PDF.")
+  return (await request("/api/documents/" + encodeURIComponent(key) + "/")).blob()
+}
+
+export async function save({files = [], ...changes}) {
+  const body = new FormData()
+  body.append("changes", JSON.stringify({...changes, revision}))
+  for (const [key, file] of files) body.append(key, file)
+  const token = document.querySelector("#logout-form input").value
+  const response = await request("/api/library/", {
+    method:"POST", body, headers:{"X-CSRFToken": token}
+  })
+  revision = (await response.json()).revision
+}

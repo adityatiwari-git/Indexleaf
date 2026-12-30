@@ -18,11 +18,14 @@ from .plans import PLANS
 
 
 def _public_context(request):
+    live = bool(settings.BILLING_WEBHOOK_SECRET and settings.BILLING_PROVIDER != "preview")
+    raw_checkout = str(settings.CHECKOUT_URL or "").strip()
     return {
         "plans": PLANS,
         "hosted": settings.HOSTED,
         "contact_email": settings.CONTACT_EMAIL,
-        "live_billing": bool(settings.BILLING_WEBHOOK_SECRET and settings.BILLING_PROVIDER != "preview"),
+        "live_billing": live,
+        "checkout_url": raw_checkout if (live and raw_checkout.startswith("https://")) else "",
         "signed_in": request.user.is_authenticated,
     }
 

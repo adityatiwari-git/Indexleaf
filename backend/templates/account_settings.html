@@ -26,11 +26,14 @@
     {% if billing.groupPreview %}
       <p><span class="site-badge">Pro preview active</span> No billing is active for this preview account.</p>
     {% elif billing.status == "active" %}
-      <p><span class="site-badge">Active subscription</span> Provider: {{ billing.provider }}{% if billing.currentPeriodEnd %} · Renews {{ billing.currentPeriodEnd|date:"M j, Y" }}{% endif %}</p>
+      <p><span class="site-badge">Active subscription</span> Provider: {{ billing.provider }}{% if billing.currentPeriodEnd %} · Renews {{ billing.currentPeriodEnd|date:"M j, Y" }}{% endif %}{% if billing.cancelAtPeriodEnd %} · Cancels at period end{% endif %}</p>
+      {% if billing.portalUrl %}<p style="margin-top:8px"><a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a></p>{% endif %}
     {% elif billing.status == "past_due" %}
       <p><span class="site-badge warn">Payment past due</span> Update billing with your provider to keep Pro limits.</p>
+      {% if billing.portalUrl %}<p style="margin-top:8px"><a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a></p>{% endif %}
     {% else %}
       <p>Free plan active. {% if not billing.liveBillingEnabled %}Live subscriptions are not open yet.{% endif %} <a href="/pricing/">Compare plans</a></p>
+      {% if billing.checkoutUrl %}<p style="margin-top:8px"><a class="btn primary" href="{{ billing.checkoutUrl }}" target="_blank" rel="noopener noreferrer">Upgrade to Pro</a></p>{% endif %}
     {% endif %}
   </section>
 

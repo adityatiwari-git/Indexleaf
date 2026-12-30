@@ -57,6 +57,12 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", DEFAULT_FROM_EMAIL).st
 REQUIRE_EMAIL_VERIFICATION = os.environ.get("INDEXLEAF_REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
 BILLING_PROVIDER = os.environ.get("INDEXLEAF_BILLING_PROVIDER", "preview").strip().lower() or "preview"
 BILLING_WEBHOOK_SECRET = os.environ.get("INDEXLEAF_BILLING_WEBHOOK_SECRET", "").strip()
+CHECKOUT_URL = os.environ.get("INDEXLEAF_CHECKOUT_URL", "").strip()
+BILLING_PORTAL_URL = os.environ.get("INDEXLEAF_BILLING_PORTAL_URL", "").strip()
+if CHECKOUT_URL and not CHECKOUT_URL.startswith("https://"):
+    raise ImproperlyConfigured("INDEXLEAF_CHECKOUT_URL must use https://.")
+if BILLING_PORTAL_URL and not BILLING_PORTAL_URL.startswith("https://"):
+    raise ImproperlyConfigured("INDEXLEAF_BILLING_PORTAL_URL must use https://.")
 CONTACT_EMAIL = os.environ.get("INDEXLEAF_CONTACT_EMAIL", "").strip()
 
 # Only use behind a trusted reverse proxy that sets X-Forwarded-Proto itself.

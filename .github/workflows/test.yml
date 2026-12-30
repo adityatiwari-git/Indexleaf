@@ -41,8 +41,52 @@ jobs:
       - name: Run existing Django tests
         run: python run.py test backend.tests backend.test_sync backend.test_plans backend.test_discovery backend.test_reviews
 
-      - name: Run SaaS Phase A & B Django tests
-        run: python run.py test backend.test_saas_phase_a backend.test_saas_phase_b
+      - name: Run SaaS Django tests
+        run: python run.py test backend.test_saas_phase_a backend.test_saas_phase_b backend.test_saas_launch
 
       - name: Run JavaScript tests
         run: node --test
+
+  verify-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: indexleaf_test
+          POSTGRES_USER: indexleaf
+          POSTGRES_PASSWORD: ci_only_test_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      INDEXLEAF_DATA: /tmp/indexleaf-ci-pg-data
+      INDEXLEAF_NO_BROWSER: "1"
+      INDEXLEAF_DB_NAME: indexleaf_test
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: indexleaf
+      PGPASSWORD: ci_only_test_password
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python and PostgreSQL dependencies
+        run: python -m pip install -r deploy/requirements.txt
+
+      - name: Django system check (PostgreSQL 16)
+        run: python run.py check
+
+      - name: Apply migrations (PostgreSQL 16)
+        run: python run.py migrate
+
+      - name: Run full Django test suite (PostgreSQL 16)
+        run: python run.py test

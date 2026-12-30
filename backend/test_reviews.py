@@ -72,6 +72,7 @@ class ReviewApiTests(TestCase):
         self.assertEqual(self.guest.post("/api/reviews/", data="{}", content_type="application/json").status_code, 403)
 
     def test_create_read_update_conflict_and_delete_preserves_library_papers(self):
+        self.assertEqual(self.a.get("/api/reviews/").status_code, 200)
         shelf = Library.objects.get(owner__email="reader-a@example.test")
         Paper.objects.create(library=shelf, key="11111111-1111-4111-8111-111111111111",
                              details={"id": "11111111-1111-4111-8111-111111111111", "title": "Kept"})

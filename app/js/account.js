@@ -29,7 +29,7 @@ export function watchSession() {
 async function request(path, options = {}) {
   const headers = {...options.headers, "X-Indexleaf-User":id}
   const response = await fetch(path, {...options, headers, mode:"same-origin", cache:"no-store"})
-  if (response.status === 403) {
+  if (response.status === 403 && path !== "/api/reports/comparison/") {
     location.replace("/")
     throw Error("Sign in again to continue.")
   }
@@ -38,6 +38,7 @@ async function request(path, options = {}) {
     const message = error?.detail || (Array.isArray(error) && error[0])
     const problem = Error(message || "Could not save or open this item. Check the local server and try again.")
     problem.status = response.status
+    problem.code = error?.code
     throw problem
   }
   return response
@@ -65,13 +66,22 @@ export async function read(table, key) {
   return (await request("/api/documents/" + encodeURIComponent(key) + "/")).blob()
 }
 
+async function post(path, body) {
+  const token = document.querySelector("#logout-form input").value
+  return request(path, {method:"POST", body, headers:{"X-CSRFToken":token}})
+}
+
+export async function comparisonReport(ids, phrase) {
+  const body = new FormData()
+  for (const id of ids) body.append("paper", id)
+  body.append("phrase", phrase)
+  return (await post("/api/reports/comparison/", body)).blob()
+}
+
 export async function save({files = [], ...changes}) {
   const body = new FormData()
   body.append("changes", JSON.stringify({...changes, revision}))
   for (const [key, file] of files) body.append(key, file)
-  const token = document.querySelector("#logout-form input").value
-  const response = await request("/api/library/", {
-    method:"POST", body, headers:{"X-CSRFToken": token}
-  })
+  const response = await post("/api/library/", body)
   revision = (await response.json()).revision
 }

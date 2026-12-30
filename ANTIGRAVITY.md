@@ -51,6 +51,14 @@ On Windows, run this from the project folder after starting the app once.
 .\.venv\Scripts\python.exe run.py test backend.tests.Libraries
 ```
 
+## Trace the fourth guest paper
+
+1. In `backend/plans.py`, find the guest limits. Open `backend/urls.py` to see how Django puts them on the page.
+2. Trace `addPapers` in `app/js/main.js` to `capacityMessage` in `app/js/plans.js`. Explain why an import of three references stops if the guest already has one paper.
+3. In `app/js/storage.js`, find the second check inside the IndexedDB transaction. Imagine two tabs try to use the last slot.
+4. For a free account, read `apply_changes` in `backend/api.py`. Why does changing a note still work when a library has 31 papers?
+5. In `backend/test_plans.py`, find the tests for a downgrade, a report requested by a free account and a mixed batch of additions and deletions. Run them with `python run.py test backend.test_plans`.
+
 ## One change worth making yourself
 
 The excerpts currently stop after four matches per paper. Find the two places where that limit is used, including the line a reader sees. Add a test for five matches. Then try showing three while keeping the total at five. Run `node --test` and make sure your explanation matches the code.

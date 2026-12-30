@@ -1,10 +1,11 @@
 """An account can only read or change its own library and PDF attachments."""
 import json
+import re
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F
 from django.http import FileResponse, Http404
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, render
 from django.views.decorators.cache import never_cache
 from rest_framework import serializers
 from rest_framework.decorators import api_view, parser_classes
@@ -12,12 +13,28 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from .models import Library, Paper
+from .plans import PLANS, plan_for
 
 MB = 1024 * 1024
 KEY = r"^(?:example-(?:[0-9]|1[01])|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\Z"
 
 
+class Project(serializers.Serializer):
+    id = serializers.UUIDField(format="hex_verbose")
+    name = serializers.CharField(max_length=90)
+    paperIds = serializers.ListField(child=serializers.RegexField(KEY), min_length=2, max_length=20)
+    phrase = serializers.CharField(max_length=160, allow_blank=True)
+
+    def validate(self, data):
+        ids = data["paperIds"]
+        if len(set(ids)) != len(ids) or len({key.startswith("example-") for key in ids}) != 1:
+            raise serializers.ValidationError("Choose different papers from one library.")
+        data["id"] = str(data["id"])
+        return data
+
+
 class Preferences(serializers.Serializer):
+    projects = Project(many=True, required=False)
     sample = serializers.BooleanField()
     view = serializers.ChoiceField(["grid", "list"])
     sampleFolders = serializers.ListField(child=serializers.CharField(max_length=64))
@@ -75,7 +92,27 @@ def validate_uploads(files, papers):
         pdf.seek(0)
 
 
-def apply_changes(shelf, data, files):
+def save_preferences(shelf, preferences, plan):
+    # Keep saved projects when an older client changes a view preference.
+    previous = {p["id"]: p for p in shelf.preferences.get("projects", [])}
+    if "projects" not in preferences and previous:
+        preferences["projects"] = list(previous.values())
+    projects = preferences.get("projects", [])
+    if len({p["id"] for p in projects}) != len(projects):
+        raise serializers.ValidationError("Each project needs its own ID.")
+    changed = [p for p in projects if previous.get(p["id"]) != p]
+    keys = set()
+    for project in changed:
+        if len(project["paperIds"]) > plan["compare"]:
+            raise serializers.ValidationError("This comparison is too large for your plan.")
+        keys.update(project["paperIds"])
+    if keys and shelf.papers.filter(key__in=keys, details__trashed=False).count() != len(keys):
+        raise serializers.ValidationError("Choose papers from your active library.")
+    shelf.preferences = preferences
+    shelf.save(update_fields=["preferences"])
+
+
+def apply_changes(shelf, data, files, plan):
     # The revision prevents an older tab from replacing newer edits.
     created = []
     try:
@@ -83,22 +120,26 @@ def apply_changes(shelf, data, files):
             current = Library.objects.filter(pk=shelf.pk, revision=data["revision"])
             if not current.update(revision=F("revision") + 1):
                 return Response({"detail": "Your library changed. Reload before saving."}, status=409)
-            if "settings" in data:
-                shelf.preferences = data["settings"]
-                shelf.save(update_fields=["preferences"])
-
             removing = shelf.papers.filter(key__in=data["remove"])
             obsolete = [p.document.name for p in removing if p.document]
             removing.delete()
             keys = [p["id"] for p in data["papers"]]
             existing = {p.key: p for p in shelf.papers.filter(key__in=keys)}
-            if shelf.papers.exclude(key__startswith="example-").count() + sum(
-                    key not in existing and not key.startswith("example-") for key in keys) > 10000:
-                raise serializers.ValidationError("Your library can hold 10,000 papers.")
+            # Only new personal records consume slots. Older libraries stay editable.
+            additions = sum(key not in existing and not key.startswith("example-") for key in keys)
+            if additions:
+                used = shelf.papers.exclude(key__startswith="example-").count()
+                if used + additions > plan["papers"]:
+                    raise serializers.ValidationError({
+                        "detail": f'{plan["name"]} allows {plan["papers"]} personal papers, including Trash.',
+                        "code": "paper_limit",
+                    })
 
             for details in data["papers"]:
                 key = details["id"]
                 paper = existing.get(key) or Paper(library=shelf, key=key)
+                if details["sample"] and key in files:
+                    raise serializers.ValidationError("Attach documents to personal papers only.")
                 paper.details = details
                 if key in files:
                     if paper.document:
@@ -106,6 +147,9 @@ def apply_changes(shelf, data, files):
                     paper.document.save("paper.pdf", files[key], save=False)
                     created.append(paper.document)
                 paper.save()
+
+            if "settings" in data:
+                save_preferences(shelf, data["settings"], plan)
 
             for old in obsolete:
                 transaction.on_commit(lambda name=old: default_storage.delete(name), robust=True)
@@ -140,7 +184,7 @@ def library(request):
     changes = Changes(data=payload)
     changes.is_valid(raise_exception=True)
     validate_uploads(request.FILES, changes.validated_data["papers"])
-    return apply_changes(shelf, changes.validated_data, request.FILES)
+    return apply_changes(shelf, changes.validated_data, request.FILES, PLANS[plan_for(request.user)])
 
 
 @never_cache
@@ -155,3 +199,51 @@ def document(request, key):
     except FileNotFoundError:
         raise Http404
     return FileResponse(stream, as_attachment=True, filename="paper.pdf", content_type="application/pdf")
+
+
+def first_excerpt(paper, phrase):
+    if not phrase:
+        return None
+    pages = paper.get("pages")
+    sources = ([(f"Page {i}", page) for i, page in enumerate(pages, 1)] if pages else
+               [("Title", paper["title"]), ("Abstract", paper.get("abstract", ""))])
+    for label, text in sources:
+        match = re.search(re.escape(phrase), text, re.IGNORECASE)
+        if match:
+            # Keep the local context. Mark any truncation explicitly.
+            before, after = text[:match.start()], text[match.end():]
+            if len(before) > 80:
+                # PDF extraction can join a heading to the following sentence.
+                tail = before[-80:].split(" ", 1)[-1]
+                starts = re.split(r"(?<=[.!?])\s+|\n", tail)
+                if len(starts) == 1:
+                    starts = re.split(r"(?<=[a-z])\s+(?=[A-Z][a-z])", tail)
+                before = "…" + starts[-1]
+            stop = re.search(r"[.!?](?=\s|$)", after[:125])
+            if stop:
+                after = after[:stop.end()]
+            elif len(after) > 120:
+                after = after[:120].rsplit(" ", 1)[0] + "…"
+            return {"label": label, "before": before, "match": match.group(), "after": after}
+    return None
+
+
+@never_cache
+@api_view(["POST"])
+@parser_classes([MultiPartParser, FormParser])
+def comparison_report(request):
+    check_tab(request)
+    if plan_for(request.user) != "pro":
+        raise PermissionDenied("Comparison reports require Pro.")
+    keys = request.data.getlist("paper")
+    if not 2 <= len(keys) <= PLANS["pro"]["compare"] or len(keys) != len(set(keys)):
+        raise serializers.ValidationError("Select 2 to 20 different papers.")
+    papers = Paper.objects.filter(library__owner=request.user, key__in=keys, details__trashed=False)
+    records = {p.key: p.details for p in papers}
+    if len(keys) != len(records):
+        raise Http404
+    phrase = request.data.get("phrase", "").strip()[:160]
+    rows = [dict(records[key], excerpt=first_excerpt(records[key], phrase)) for key in keys]
+    response = render(request, "comparison.html", {"papers": rows, "phrase": phrase})
+    response["Content-Disposition"] = 'attachment; filename="Indexleaf-comparison.html"'
+    return response

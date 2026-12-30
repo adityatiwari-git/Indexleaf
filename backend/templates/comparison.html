@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>Paper comparison · Indexleaf</title>
+  <style>
+    * {box-sizing:border-box}
+    body {font:15px/1.55 system-ui,Arial,sans-serif;color:#20392f;margin:4% auto;width:91%;max-width:1300px}
+    header b {display:flex;align-items:center;gap:7px;font:normal 1.6em Georgia,"Liberation Serif",serif}
+    header svg {width:1.14em;height:1.14em}
+    header {display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #145746;padding-bottom:10px;color:#145746}
+    h1,h2 {font:normal 2.35em/1.2 Georgia,"Liberation Serif",serif;letter-spacing:-.025em;margin:28px 0 8px}
+    h2 {font-size:1.65em}
+    p,small {color:#52665d}
+    section {overflow-x:auto}
+    table {border-collapse:collapse;width:100%;text-align:left;table-layout:fixed;min-width:780px}
+    th,td {vertical-align:top;padding:14px 12px;overflow-wrap:anywhere;border:1px solid #cedbd4;white-space:pre-wrap}
+    th {background:#ebf3ef;color:#165142}
+    th:first-child {width:25%}
+    th[scope=row] {background:#f8faf9;color:#1c322c}
+    small {display:block;font-size:.87em;font-weight:normal}
+    article {padding:14px 0;border-top:1px solid #cedbd4;overflow-wrap:anywhere}
+    article p {white-space:pre-wrap;margin:.4em 0}
+    mark {background:#f9e8ad}
+    .context {border-left:3px solid #7cac91;padding-left:13px;color:#20392f}
+    .page {color:#165142;letter-spacing:.03em;font-weight:600;display:inline;margin-right:10px;white-space:nowrap}
+    @page {size:A4 landscape;margin:13mm}
+    @media print {
+      body {width:auto;margin:0;font-size:9.5pt}
+      h1,h2 {margin:16px 0 4px}
+      p {margin:6px 0 10px}
+      article {padding:10px 0}
+      section {overflow:visible}
+      table {min-width:0}
+      tr,article {break-inside:avoid}
+      h2 {break-after:avoid}
+      th,td {padding:8px}
+    }
+  </style>
+</head>
+<body>
+  <header><b><svg viewBox="0 0 42 42" xmlns="http://www.w3.org/2000/svg">
+<path fill="#106451" d="M3 11C16 12 20 19 20 32v6C9 35 3 30 3 20Z"/>
+<path fill="#27816b" d="M39 10C28 11 22 18 22 31v7C33 35 39 30 39 19Z"/>
+<path fill="#123e35" d="M20 19C14 13 15 7 25 2c1 7-1 13-5 17Z"/>
+<path fill="none" stroke="white" stroke-width="1.5" d="M1 19q10 2 18 13m22-14Q30 21 22 32"/></svg>Indexleaf</b><span>{% now "j M Y" %} · {{ papers|length }} papers</span></header>
+  <h1>Paper comparison</h1>
+  <p>From your research notes. A dash marks an empty field.</p>
+  <section>
+    <table>
+      <thead><tr><th>Study</th><th>Question</th><th>Method</th><th>Findings</th><th>Limitations</th></tr></thead>
+      <tbody>
+        {% for p in papers %}
+          <tr>
+            <th scope="row">{{ forloop.counter }}. {{ p.title }}<small>{{ p.authors }}{% if p.year %} ({{ p.year }}){% endif %}</small><small>{{ p.journal }}</small>{% if p.doi %}<small>DOI {{ p.doi }}</small>{% endif %}{% if p.pmid %}<small>PMID {{ p.pmid }}</small>{% endif %}</th>
+            <td>{{ p.question|default:"—" }}</td><td>{{ p.method|default:"—" }}</td><td>{{ p.findings|default:"—" }}</td><td>{{ p.limits|default:"—" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <h2>Sources and notes</h2>
+  {% if phrase %}<p>First match for “{{ phrase }}” in each paper. Check the original before quoting.</p>{% endif %}
+  {% for p in papers %}
+    <article>
+      <b>{{ forloop.counter }}. {{ p.title }}</b>
+      {% if p.notes %}<p>{{ p.notes }}</p>{% endif %}
+      {% if phrase %}
+        {% if p.excerpt %}
+          <p class="context"><small class="page">{{ p.excerpt.label }}</small>{{ p.excerpt.before }}<mark>{{ p.excerpt.match }}</mark>{{ p.excerpt.after }}</p>
+        {% else %}<small>No match in the available text.</small>{% endif %}
+      {% else %}<small>{{ p.source|default:"Source not recorded" }}</small>{% endif %}
+    </article>
+  {% endfor %}
+</body>
+</html>

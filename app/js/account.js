@@ -42,7 +42,7 @@ export function watchSession(onChange) {
 async function request(path, options = {}) {
   const headers = {...options.headers, "X-Indexleaf-User":id}
   const response = await fetch(path, {...options, headers, mode:"same-origin", cache:"no-store"})
-  if (response.status === 403 && path !== "/api/reports/comparison/") {
+  if (response.status === 403 && path !== "/api/reports/comparison/" && !path.endsWith("/report/")) {
     location.replace("/")
     throw Error("Sign in again to continue.")
   }
@@ -79,15 +79,26 @@ export async function read(table, key) {
   return (await request("/api/documents/" + encodeURIComponent(key) + "/")).blob()
 }
 
-async function post(path, body, signal) {
+async function post(path, body, signal, method = "POST") {
   const token = document.querySelector("#logout-form input").value
-  return request(path, {method:"POST", body, signal, headers:{"X-CSRFToken":token}})
+  const headers = {"X-CSRFToken":token}
+  if (typeof body === "string") headers["Content-Type"] = "application/json"
+  return request(path, {method, body, signal, headers})
+}
+
+export async function searchPapersMeta(source, query, signal) {
+  const body = new URLSearchParams({source, query})
+  const response = await post("/api/search/", body, signal)
+  const data = await response.json()
+  return {
+    papers: data.papers || [],
+    total: Number.isInteger(data.total) ? data.total : null,
+    partial: data.partial !== undefined ? !!data.partial : null
+  }
 }
 
 export async function searchPapers(source, query, signal) {
-  const body = new URLSearchParams({source, query})
-  const response = await post("/api/search/", body, signal)
-  return (await response.json()).papers
+  return (await searchPapersMeta(source, query, signal)).papers
 }
 
 export async function comparisonReport(ids, phrase) {
@@ -95,6 +106,39 @@ export async function comparisonReport(ids, phrase) {
   for (const id of ids) body.append("paper", id)
   body.append("phrase", phrase)
   return (await post("/api/reports/comparison/", body)).blob()
+}
+
+export async function listReviews() {
+  return (await (await request("/api/reviews/")).json()).reviews
+}
+
+export async function getReview(key) {
+  return (await request("/api/reviews/" + encodeURIComponent(key) + "/")).json()
+}
+
+export async function createReviewRemote(review) {
+  const response = await post("/api/reviews/", JSON.stringify({review}))
+  return response.json()
+}
+
+export async function saveReviewRemote(key, review, rev) {
+  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/", JSON.stringify({review, revision:rev}), undefined, "PUT")
+  return response.json()
+}
+
+export async function deleteReviewRemote(key) {
+  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/", JSON.stringify({}), undefined, "DELETE")
+  return response.json()
+}
+
+export async function restoreReviewRemote(backupPayload) {
+  const response = await post("/api/reviews/restore/", JSON.stringify(backupPayload))
+  return response.json()
+}
+
+export async function reviewReport(key) {
+  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/report/", JSON.stringify({}))
+  return response.blob()
 }
 
 export async function save({files = [], ...changes}) {

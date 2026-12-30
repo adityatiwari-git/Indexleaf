@@ -7,7 +7,7 @@ from django.urls import path, re_path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.static import serve
-from . import api
+from . import api, reviews
 from .accounts import Register, SignIn
 from .plans import PLANS, plan_for
 from .models import Library
@@ -60,5 +60,9 @@ urlpatterns = [
     path("api/search/", api.search_papers),
     path("api/reports/comparison/", api.comparison_report),
     path("api/documents/<str:key>/", api.document),
+    path("api/reviews/", reviews.reviews_list),
+    path("api/reviews/restore/", reviews.review_restore),
+    path("api/reviews/<str:key>/", reviews.review_detail),
+    path("api/reviews/<str:key>/report/", reviews.review_report),
     re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs)/.+|covers\.webp)$", asset),
 ]

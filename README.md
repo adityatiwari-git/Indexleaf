@@ -103,32 +103,54 @@ Local operators control their own data and code. These limits demonstrate the pr
 - Search titles, citation details and notes. In Compare and Insights, search for a phrase in extracted text. PDF.js extracts text in the browser. In account mode, the local server saves the text and the original PDF.
 - Explore counts by year, journal, reading status and title terms. Review possible duplicates by DOI, PubMed ID, OpenAlex ID or normalised title. You decide which records to keep.
 - Export selected papers or the current view as CSV, RIS or an Indexleaf JSON backup.
+- **Reviews workspace (`Reviews` in the sidebar):** Run structured literature reviews separately from saved paper comparisons. Start from selected papers, a collection, an empty workspace, or the clearly labelled fictional reading-reminders demo. Each review tracks:
+  - **Overview:** Title, plain or structured (PICO) research question, scope, objectives, date range, inclusion/exclusion criteria with timestamped change history, and flagged decisions when criteria change.
+  - **Search log & deduplication:** Saves provider totals, displayed counts, imported counts, and partial/unknown status separately. Matches DOI, PMID, and OpenAlex ID conclusively and suggests similar title/year/author pairs for confirmation. Removing a duplicate in a review preserves provenance and never deletes the library paper.
+  - **Screening:** Two stages (`Title & abstract` → `Full-text eligibility`) with Include (`I`), Exclude (`E`), Unsure (`U`) shortcuts, retrieval tracking (`sought`, `retrieved`, `unavailable`), required primary full-text exclusion reasons, decision history, and undo.
+  - **Evidence:** Editable table for included reports with optional computational columns (`Dataset`, `Evaluation metric`, `Comparison method`, `Validation`), custom fields, verbatim excerpts separate from interpretation, clickable source links, and explicit multi-report-to-one-study linking.
+  - **Report:** Derived PRISMA 2020 flow diagram (SVG + text equivalent + attribution + Draft badge), descriptive charts, Method × Outcome evidence map (marking empty cells as gaps in this collection), formula-safe CSV exports, review JSON backup with remapped ID restoration, and a Pro preview printable consolidated HTML report.
+
+## Five-minute review walkthrough
+
+1. Open **Reviews** in the sidebar. As a guest, click **Preview example review** (or log in and click **Load example review**).
+2. Check **Overview** to see the research question, PICO template, criteria, and next-action button.
+3. Open **Search log** to see both fictional database runs and the 2 confirmed duplicates (with Undo).
+4. Open **Screening**, switch the filter to `all`, and inspect Stage 1 (title/abstract) and Stage 2 (full-text eligibility with exclusion reasons).
+5. Open **Evidence** to see the 4 included reports (with 2 reports linked to 1 shared study) and toggle optional computational columns.
+6. Open **Report** to inspect the derived PRISMA 2020 diagram (`12 → 2 dupes → 10 screened → 3 excl → 7 sought → 1 unavail → 6 assessed → 2 excl → 4 reports / 3 studies`), descriptive charts, evidence map, and exports.
 
 ## Code and tests
 
-Start with [the study guide](ANTIGRAVITY.md). The interface uses plain HTML, CSS and JavaScript modules. `app/js/main.js` connects actions to `storage.js` for guests and `account.js` for signed-in readers. `backend/accounts.py` handles registration and login. Django handles password hashes, sessions, CSRF checks and logout. `backend/api.py` uses Django REST Framework to save account data and check paper ownership. `backend/models.py` defines the database tables. `backend/plans.py` sets the limits. The server checks account ownership, new paper counts, project size and report access. Guest limits and the comparison picker run in the browser.
+Start with [the study guide](ANTIGRAVITY.md). The interface uses plain HTML, CSS and JavaScript modules. `app/js/main.js` connects actions to `storage.js` for guests and `account.js` for signed-in readers. `app/js/review-model.js` holds pure review logic, deduplication, screening rules, and PRISMA 2020 counting (mirrored server-side in `backend/reviews.py`). `app/js/reviews.js` and `app/js/review-actions.js` render and drive the Reviews workspace. `backend/accounts.py` handles registration and login. Django handles password hashes, sessions, CSRF checks and logout. `backend/api.py` uses Django REST Framework to save account data and check paper ownership. `backend/models.py` defines `Library`, `Paper`, `StoredDocument`, and `Review`. `backend/plans.py` sets the limits.
 
 The default `data/` folder holds the SQLite database, uploaded files and a private session key. Git ignores this directory. Stop the server before making a full copy and keep the folder together. To use a different location, set `INDEXLEAF_DATA` to a private directory outside `app/`. Setting `INDEXLEAF_NO_BROWSER=1` skips opening a browser.
 
 To test the local app with a separate PostgreSQL database and files on disk, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files. The hosted profile instead keeps PDF bytes in the same database as the paper records, so the two profiles should never share a database.
 
-Run tests in the activated Python environment. On Windows you can use `.venv\Scripts\python.exe` in place of `python`. The JavaScript tests need Node.js 22 or newer.
+Run checks and tests in the activated Python environment. On Windows you can use `.venv\Scripts\python.exe` in place of `python`. The JavaScript tests need Node.js 22 or newer. A GitHub Actions workflow in `.github/workflows/test.yml` runs the same checks on pull requests.
 
 ```sh
 python run.py check
+python run.py makemigrations --check --dry-run
+python run.py migrate
 python run.py test
 node --test
 ```
 
 ## Limits
 
-- An `Indexleaf-1` backup contains citation details, notes and extracted text. It omits PDF binaries, saved comparisons, empty collections, trash state and dismissed duplicate pairs. Backup imports have a 30 MB file limit.
+- An `Indexleaf-1` library backup contains citation details, notes and extracted text. It omits PDF binaries, saved comparisons, empty collections, trash state and dismissed duplicate pairs. Backup imports have a 30 MB file limit.
+- An `Indexleaf-Review-1` review backup contains setup, criteria history, search log, occurrences, records, study links, decision history and evidence. It remaps internal IDs on restore and omits original PDF binaries. Limit is 10 MB per review.
 - Imports allow 30 files per batch, 30 MB per file and 100 MB total. The personal paper limit depends on your plan. Libraries load into browser memory.
 - PDF text extraction covers up to 400 pages per file. Scans without a text layer need OCR elsewhere. Check the source before quoting, especially for equations and papers with multiple columns.
+- Online search returns up to 10 results per query from PubMed, Crossref, or OpenAlex. A 10-result preview is labelled partial when provider totals are higher or unknown.
 - Phrase search is literal and case-insensitive. Compare and Insights show up to four excerpts per paper. Insights lists up to 30 matching papers.
+- Pro preview (`₹39`/month planned in India, `US$3` elsewhere) has **no billing or checkout active**. Generating a PRISMA diagram does not certify review quality.
+- Local rate limiting and conflict detection use in-process locks and per-record `revision` counters; multi-worker hosting needs shared storage (e.g., Redis) and object storage (S3/R2) for PDFs.
 
 ## Third-party licenses
 
 - **PDF.js** (`app/pdfjs/`): See `app/pdfjs/LICENSE`, `cmaps/LICENSE`, and `standard_fonts/LICENSE_*`.
 - **Lucide icons** (`app/index.html` inline sprite): See `app/icons/LICENSE.txt`.
 - **DM Sans and Lora fonts** (`app/fonts/`): See `app/fonts/DM-Sans-license.txt` and `app/fonts/Lora-license.txt`.
+- **PRISMA 2020**: Flow diagram structure adapted from Page MJ et al., BMJ 2021;372:n71 (`https://www.prisma-statement.org/prisma-2020-flow-diagram`).

@@ -79,36 +79,54 @@ def fetch(source, endpoint, params):
         locks[source].release()
 
 
-def pubmed(query):
+def _to_int(value):
+    try:
+        num = int(value)
+        return num if num >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _pubmed_with_meta(query):
     base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
     common = {"db": "pubmed", "tool": "indexleaf"}
     match = re.fullmatch(r"(?:PMID\s*:?\s*|https?://pubmed\.ncbi\.nlm\.nih\.gov/)?([0-9]{1,10})/?", query, re.I)
     if match:
         ids = [match[1]]
+        total = 1
     else:
         identifier = doi(query)
         term = f'"{identifier}"[doi]' if identifier else query
         params = dict(common, term=term, retmode="json", retmax=LIMIT, sort="relevance")
         search = json.loads(fetch("pubmed", base + "esearch.fcgi", params))["esearchresult"]
         ids = search["idlist"][:LIMIT]
+        total = _to_int(search.get("count"))
         if not ids:
-            return []
+            return [], total if total is not None else 0
     params = dict(common, id=",".join(ids), retmode="xml")
     records = pubmed_records(fetch("pubmed", base + "efetch.fcgi", params))
     by_id = {item["pmid"]: item for item in records}
-    return [by_id[pmid] for pmid in ids if pmid in by_id]
+    return [by_id[pmid] for pmid in ids if pmid in by_id], total
 
 
-def crossref(query):
+def pubmed(query):
+    return _pubmed_with_meta(query)[0]
+
+
+def _crossref_with_meta(query):
     base = "https://api.crossref.org/works"
     identifier = doi(query)
     if identifier:
         data = fetch("crossref", base + "/" + quote(identifier, safe="/"), {})
-        return [] if data is None else [crossref_record(json.loads(data)["message"])]
+        if data is None:
+            return [], 0
+        return [crossref_record(json.loads(data)["message"])], 1
     params = {"query.title": query, "rows": LIMIT,
               "filter": "type:journal-article,type:proceedings-article,type:posted-content,type:book-chapter",
               "select": "DOI,title,author,container-title,published,published-print,published-online,abstract"}
-    works = json.loads(fetch("crossref", base, params))["message"]["items"]
+    message = json.loads(fetch("crossref", base, params))["message"]
+    works = message["items"]
+    total = _to_int(message.get("total-results"))
     papers = [crossref_record(work) for work in works[:LIMIT]]
     # A paper's title often appears in comments or corrections about that paper.
     phrase = query.casefold()
@@ -121,10 +139,14 @@ def crossref(query):
             return 1
         return 2 if phrase in title else 3
 
-    return sorted(papers, key=rank)
+    return sorted(papers, key=rank), total
 
 
-def openalex(query):
+def crossref(query):
+    return _crossref_with_meta(query)[0]
+
+
+def _openalex_with_meta(query):
     base = "https://api.openalex.org/works"
     params = {"select": "id,ids,doi,title,publication_year,authorships,primary_location,abstract_inverted_index"}
     identifier = doi(query)
@@ -132,17 +154,32 @@ def openalex(query):
     if identifier or code:
         key = "https://doi.org/" + quote(identifier, safe="/") if identifier else code[1].upper()
         data = fetch("openalex", base + "/" + key, params)
-        return [] if data is None else [openalex_record(json.loads(data))]
+        if data is None:
+            return [], 0
+        return [openalex_record(json.loads(data))], 1
     params.update(search=query, per_page=LIMIT)
-    works = json.loads(fetch("openalex", base, params))["results"]
-    return [openalex_record(work) for work in works[:LIMIT]]
+    payload = json.loads(fetch("openalex", base, params))
+    works = payload["results"]
+    total = _to_int((payload.get("meta") or {}).get("count"))
+    return [openalex_record(work) for work in works[:LIMIT]], total
 
 
-def search(source, query):
-    provider = {"pubmed": pubmed, "crossref": crossref, "openalex": openalex}[source]
+def openalex(query):
+    return _openalex_with_meta(query)[0]
+
+
+def search_with_meta(source, query):
+    provider = {"pubmed": _pubmed_with_meta, "crossref": _crossref_with_meta, "openalex": _openalex_with_meta}[source]
     try:
-        return [paper for paper in provider(query) if 0 < len(paper["title"]) <= 5000]
+        papers, total = provider(query)
+        filtered = [paper for paper in papers if 0 < len(paper["title"]) <= 5000]
+        partial = total is None or total > len(filtered)
+        return {"papers": filtered, "total": total, "partial": partial}
     except (OSError, HTTPException):
         raise SearchError(f"Could not reach {SOURCES[source]}. Check your connection and retry.", 503) from None
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, ParseError, RecursionError):
         raise SearchError(f"Could not read the response from {SOURCES[source]}. Try another search.") from None
+
+
+def search(source, query):
+    return search_with_meta(source, query)["papers"]

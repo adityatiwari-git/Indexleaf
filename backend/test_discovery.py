@@ -161,7 +161,7 @@ class OnlineSearch(TestCase):
     def post(self, data):
         return self.client.post("/api/search/", data, content_type="application/json", **self.headers)
 
-    @patch("backend.discovery.search")
+    @patch("backend.discovery.search_with_meta")
     def test_guest_get_missing_csrf_stale_tab_and_invalid_queries_never_reach_service(self, search):
         self.assertEqual(Client().post("/api/search/", self.data).status_code, 403)
         self.assertEqual(self.client.get("/api/search/").status_code, 405)
@@ -188,7 +188,7 @@ class OnlineSearch(TestCase):
         self.client.force_login(get_user_model().objects.create_user(username="another@example.test"))
         self.assertEqual(self.client.get("/api/library/").json()["papers"], [])
 
-    @patch("backend.discovery.search", return_value=[])
+    @patch("backend.discovery.search_with_meta", return_value={"papers": [], "total": 0, "partial": False})
     def test_throttle_prevents_excess_searches(self, search):
         for _ in range(15):
             self.assertEqual(self.post(self.data).status_code, 200)

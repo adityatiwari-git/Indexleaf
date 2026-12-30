@@ -197,10 +197,10 @@ def search_papers(request):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 240 or not text.strip().isprintable():
         return Response({"detail": "Enter a search of up to 240 characters."}, status=400)
     try:
-        papers = discovery.search(source, text.strip())
+        result = discovery.search_with_meta(source, text.strip())
     except discovery.SearchError as exc:
         return Response({"detail": str(exc)}, status=exc.status)
-    return Response({"papers": papers})
+    return Response(result)
 
 
 @never_cache

@@ -16,12 +16,15 @@ Branch: `feature/review-workspace` (based on `origin/main` at `2e0ffa5`)
   4. **Save-checked `rev-find-online` (`app/js/review-actions.js`):** Check actual save return value before closing dialog or notifying success; preserve pending import payload per dialog so retries after failure do not re-import library papers or duplicate review search runs.
   5. **Flow parity & reporting clarity (`app/js/review-model.js`, `backend/reviews.py`, `backend/templates/review_report.html`):** Added `taScreenedDecided` / `ftScreenedDecided` to Python `compute_flow` and JS `computeFlow` (`4 scenarios × 22 fields = 100% identical`), and explicitly distinguished decided counts from records awaiting screening/decision in PRISMA text, SVG, and printable HTML report.
 - [x] Verified `58/58` JavaScript tests pass (`node --test`), all Python modules pass `py_compile`, and Chromium UI check via static preview harness passed all audit checks (`Bug 3` pending vs unavailable filter, `Bug 1` exclude linked report + undo → `4 reports / 3 studies` + intact study badge, PRISMA SVG decided/awaiting text, zero console errors).
+- [x] Merged PR #5 (`feature/review-workspace` → `main` at `f6c36ab`); `main` GitHub Actions CI run `52800373484` passed.
+- [x] **Public SaaS v1.0 Phase A (`feature/saas-auth-storage`):**
+  - Added additive `UserVerification` model + migration `backend/migrations/0004_email_verification.py`.
+  - Added email verification (`/verify-email/resend/`, `/verify-email/<uid>/<token>/`) and password reset (`/password-reset/`, `/password-reset/done/`, `/password-reset/<uid>/<token>/`, `/password-reset/complete/`) with single-use invalidating tokens, neutral non-enumerating responses, rate limits, and optional `INDEXLEAF_REQUIRE_EMAIL_VERIFICATION` enforcement (default `False` locally so existing workflows stay frictionless).
+  - Added `S3DocumentStorage` (private Cloudflare R2 / AWS S3 / B2 / MinIO adapter with safe key validation, no public URLs, lazy `boto3` import) in `backend/storage.py` and updated `backend/api.py` to check `default_storage.transactional` so external deletes run on `transaction.on_commit`.
+  - Added optional SMTP & S3/R2 env config in `backend/hosted.py` and `deploy/README.md`, plus `backend/test_saas_phase_a.py`.
 
-## Pending verification outside this VM
-- [ ] Live Django-backed browser test (`python run.py` + real SQLite DB in a browser; Django/DRF cannot be installed in this VM because outbound PyPI access is blocked).
-- [ ] Live PostgreSQL migration/test run (`INDEXLEAF_DB_NAME`) and live external PubMed/Crossref/OpenAlex API smoke check.
-- [ ] Windows laptop end-to-end check (`Start-Indexleaf.bat` / `python run.py`).
-
-## Future work (intentionally left off)
-- Real payment processing / live subscriptions (Pro remains a local Django-group preview).
-- Shared team workspaces, automated AI screening judgements, OCR for scanned PDFs, and cloud deployment.
+## Pending verification / next SaaS phases
+- [ ] Live Django-backed browser test on Windows (`python run.py migrate`, `test`, manual click-through).
+- [ ] Live PostgreSQL migration/test run (`INDEXLEAF_DB_NAME`), SMTP delivery test, and Cloudflare R2/S3 smoke test.
+- [ ] **Phase B:** Payment provider & webhook-synced subscriptions (replacing local `setplan` preview group), landing page, Terms/Privacy Policy, account deletion & full data export, automated daily DB backups, and error monitoring.
+- [ ] **Phase C (post-launch):** Grounded citation-backed AI helpers, OCR for scanned PDFs, normalized review tables for >5,000 records, and shared team workspaces.

@@ -41,8 +41,8 @@ jobs:
       - name: Run existing Django tests
         run: python run.py test backend.tests backend.test_sync backend.test_plans backend.test_discovery backend.test_reviews
 
-      - name: Run Phase A SaaS Django tests
-        run: python run.py test backend.test_saas_phase_a
+      - name: Run SaaS Phase A & B Django tests
+        run: python run.py test backend.test_saas_phase_a backend.test_saas_phase_b
 
       - name: Run JavaScript tests
         run: node --test

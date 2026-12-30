@@ -54,3 +54,30 @@ class UserVerification(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, related_name="verification", on_delete=models.CASCADE)
     email_verified = models.BooleanField(default=False)
     verified_at = models.DateTimeField(null=True, blank=True)
+
+
+class Subscription(models.Model):
+    """Stores billing status independently of any single payment provider."""
+    STATUS_CHOICES = [
+        ("preview", "Preview"),
+        ("active", "Active"),
+        ("past_due", "Past due"),
+        ("canceled", "Canceled"),
+    ]
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, related_name="subscription", on_delete=models.CASCADE)
+    provider = models.CharField(max_length=40, default="preview")
+    customer_id = models.CharField(max_length=120, blank=True)
+    subscription_id = models.CharField(max_length=120, blank=True)
+    plan = models.CharField(max_length=20, default="free")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="preview")
+    current_period_end = models.DateTimeField(null=True, blank=True)
+    cancel_at_period_end = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class BillingEvent(models.Model):
+    """Records processed webhook IDs so retried provider deliveries stay idempotent."""
+    provider = models.CharField(max_length=40)
+    event_id = models.CharField(max_length=120, unique=True)
+    event_type = models.CharField(max_length=80)
+    received_at = models.DateTimeField(auto_now_add=True)

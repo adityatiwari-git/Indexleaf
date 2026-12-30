@@ -1,0 +1,38 @@
+{% extends "public_page.html" %}
+{% block title %}{% if doc == "privacy" %}Privacy Policy{% else %}Terms of Service{% endif %} · Indexleaf{% endblock %}
+{% block content %}
+<article class="site-legal">
+  <span class="site-badge draft">Draft template — review before public launch</span>
+  {% if doc == "privacy" %}
+    <h1 style="margin:12px 0 8px">Privacy Policy</h1>
+    <p>This draft describes how Indexleaf handles account and research data. Replace contact details and complete a legal review before accepting public paid subscriptions.</p>
+    <h2>What we store</h2>
+    <ul>
+      <li><strong>Account data:</strong> Your email address, hashed password, email verification status, and subscription status.</li>
+      <li><strong>Research library &amp; reviews:</strong> Papers, metadata, extracted text, notes, saved comparisons, review screening decisions, evidence tables, and optional uploaded PDF files.</li>
+      <li><strong>Session cookies:</strong> Strictly necessary cookies for signing in and protecting forms against CSRF. No advertising trackers.</li>
+    </ul>
+    <h2>External services</h2>
+    <p>When you use online paper search, your search terms are sent to the provider you choose (PubMed, Crossref, or OpenAlex). Your saved papers, PDFs, and notes are never sent to those providers.</p>
+    <h2>Your data rights</h2>
+    <p>You keep ownership of your research notes and uploads. From <a href="/account/">Account settings</a>, you can export your library and reviews as a ZIP archive or permanently delete your account, papers, reviews, and attached PDFs.</p>
+  {% else %}
+    <h1 style="margin:12px 0 8px">Terms of Service</h1>
+    <p>This draft summarizes the expected rules for using Indexleaf. Complete a legal review (including refund and tax terms for your payment provider) before opening live subscriptions.</p>
+    <h2>Your account &amp; content</h2>
+    <ul>
+      <li>You are responsible for keeping your password secure and for ensuring you have rights to upload any PDFs you store in Indexleaf.</li>
+      <li>You retain ownership of your notes, collections, and review decisions.</li>
+      <li>Export backups regularly — especially while Indexleaf operates in preview or pilot mode.</li>
+    </ul>
+    <h2>Acceptable use</h2>
+    <p>Do not attempt to access other users' libraries, bypass upload limits, automate excessive requests against online search providers, or upload unlawful content.</p>
+    <h2>Subscriptions &amp; cancellation</h2>
+    <p>Paid plans are currently in preview mode and no charges are collected in this build. When live billing opens, you will be able to cancel anytime and export your data before closing your account.</p>
+  {% endif %}
+  {% if contact_email %}
+    <h2>Contact</h2>
+    <p>Questions: <a href="mailto:{{ contact_email }}">{{ contact_email }}</a></p>
+  {% endif %}
+</article>
+{% endblock %}

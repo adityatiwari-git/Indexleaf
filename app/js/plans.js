@@ -54,7 +54,13 @@ export function planPanel(state, reason = "") {
     ${state.email
       ? (used < total ? button("copy-guest","Copy guest papers","Files","outline") : button("close","Back to library","","outline"))
       : `<div class="plan-actions"><a class="btn primary" href="/register/">Create free account</a><a href="/login/">Log in</a></div>
-         <small>After signing in, choose which guest papers to copy into your account.</small>`}`
+         <small>After signing in, choose which guest papers to copy into your account.</small>`}
+    <small style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:center">
+      ${state.email ? `<a href="/account/">Account settings</a>` : `<a href="/welcome/">About</a>`}
+      <a href="/pricing/">Pricing</a>
+      <a href="/privacy/">Privacy</a>
+      <a href="/terms/">Terms</a>
+    </small>`
 }
 
 export function copyCandidates(guestPapers, accountPapers) {

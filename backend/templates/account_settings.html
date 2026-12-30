@@ -1,0 +1,62 @@
+{% extends "public_page.html" %}
+{% block title %}Account settings · Indexleaf{% endblock %}
+{% block content %}
+<div style="max-width:780px">
+  <h1 style="margin-bottom:6px">Account settings</h1>
+  <p style="margin-bottom:24px">Manage your profile, export your research data, or permanently close your account.</p>
+
+  <section class="site-card" style="margin-bottom:18px">
+    <h2>Profile &amp; email</h2>
+    <p><strong>Email:</strong> {{ user.email }}</p>
+    <p style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <strong>Status:</strong>
+      {% if email_verified %}
+        <span class="site-badge">Email verified</span>
+      {% else %}
+        <span class="site-badge draft">Not verified yet</span>
+        <a href="/verify-email/resend/">Resend verification email</a>
+      {% endif %}
+    </p>
+    <p><a href="/password-reset/">Reset password</a></p>
+  </section>
+
+  <section class="site-card" style="margin-bottom:18px">
+    <h2>Plan &amp; subscription</h2>
+    <p><strong>Current plan:</strong> {{ billing.plan.name }} ({{ paper_count }} of {{ billing.plan.papers }} personal papers · {{ review_count }} {{ review_count|pluralize:"review,reviews" }})</p>
+    {% if billing.groupPreview %}
+      <p><span class="site-badge">Pro preview active</span> No billing is active for this preview account.</p>
+    {% elif billing.status == "active" %}
+      <p><span class="site-badge">Active subscription</span> Provider: {{ billing.provider }}{% if billing.currentPeriodEnd %} · Renews {{ billing.currentPeriodEnd|date:"M j, Y" }}{% endif %}</p>
+    {% elif billing.status == "past_due" %}
+      <p><span class="site-badge warn">Payment past due</span> Update billing with your provider to keep Pro limits.</p>
+    {% else %}
+      <p>Free plan active. {% if not billing.liveBillingEnabled %}Live subscriptions are not open yet.{% endif %} <a href="/pricing/">Compare plans</a></p>
+    {% endif %}
+  </section>
+
+  <section class="site-card" style="margin-bottom:18px">
+    <h2>Export all your data</h2>
+    <p>Download a ZIP containing your library metadata, notes, extracted text, saved comparisons (<code>library.json</code>), and every systematic review backup (<code>reviews/*.json</code>).</p>
+    <form method="post" action="/account/export/" style="margin-top:8px">
+      {% csrf_token %}
+      <button class="btn outline" type="submit">Download account export (ZIP)</button>
+    </form>
+  </section>
+
+  <section class="site-card danger-card">
+    <h2 style="color:#a43226">Delete account</h2>
+    <p>This permanently deletes your account, library records, notes, systematic reviews, and all attached PDFs. Export your data first — this cannot be undone.</p>
+    {% if delete_error %}<p class="auth-error" role="alert">{{ delete_error }}</p>{% endif %}
+    <form method="post" action="/account/delete/" style="margin-top:10px;max-width:360px">
+      {% csrf_token %}
+      <div class="entry">
+        <label for="delete-password">Confirm your current password</label>
+        <div class="input-line">
+          <input id="delete-password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+      </div>
+      <button class="btn danger-btn" type="submit">Permanently delete my account</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

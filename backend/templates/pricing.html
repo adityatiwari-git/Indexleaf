@@ -50,7 +50,17 @@
       <li>Everything in Free</li>
       <li>Consolidated printable comparison &amp; review reports (HTML/PDF print)</li>
     </ul>
-    {% if live_billing and checkout_url and signed_in %}
+    {% if signed_in and billing.checkoutState == "active" %}
+      {% if billing.portalUrl %}
+        <a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Manage subscription</a>
+      {% else %}
+        <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Current plan</a>
+      {% endif %}
+    {% elif signed_in and billing.checkoutState == "pending" and billing.pendingCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}" style="margin-top:auto">View pending checkout</a>
+    {% elif signed_in and billing.checkoutState == "paused" or signed_in and billing.checkoutState == "past_due" %}
+      <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Manage subscription</a>
+    {% elif signed_in and billing.canStartCheckout %}
       <form method="post" action="/account/billing/checkout/" style="margin-top:auto">
         {% csrf_token %}
         <button class="btn primary" type="submit" style="width:100%">Upgrade to Pro</button>

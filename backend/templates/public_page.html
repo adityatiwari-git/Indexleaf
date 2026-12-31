@@ -15,16 +15,17 @@
     .site-links {display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:.93rem;font-weight:550}
     .site-links a {color:var(--text);text-decoration:none}
     .site-links a:hover {color:var(--green);text-decoration:underline;text-underline-offset:4px}
-    .site-main {flex:1;max-width:1040px;width:100%;margin:0 auto;padding:28px 24px 64px}
+    .site-main {flex:1;max-width:1040px;width:100%;min-width:0;margin:0 auto;padding:28px 24px 64px}
+    .account-wrap {max-width:780px;width:100%;min-width:0}
     .site-hero {max-width:720px;margin:18px 0 38px}
     .site-hero h1 {font-size:clamp(2.1rem,4vw,3.1rem);line-height:1.15;margin-bottom:16px}
     .site-hero p {font-size:1.08rem;line-height:1.65;color:var(--text);margin-bottom:22px}
     .site-cta {display:flex;flex-wrap:wrap;gap:12px;align-items:center}
     .site-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:28px 0}
     .site-two {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:24px 0}
-    .site-card {background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px 24px;display:flex;flex-direction:column;gap:8px}
+    .site-card {background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px 24px;display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
     .site-card h2,.site-card h3 {font-size:1.12rem;margin:0}
-    .site-card p {font-size:.94rem;line-height:1.6}
+    .site-card p,.site-card strong,.site-note,.sub-delete-warning {font-size:.94rem;line-height:1.6;overflow-wrap:anywhere}
     .site-card.featured {border-color:var(--green);box-shadow:0 4px 18px #12614f12}
     .site-badge {display:inline-flex;align-items:center;width:fit-content;padding:3px 9px;border-radius:6px;background:var(--mint);color:var(--green);font-size:.78rem;font-weight:650}
     .site-badge.draft {background:#fff3dd;color:#7a4e11}
@@ -43,18 +44,30 @@
     .site-footer-inner {max-width:1040px;margin:0 auto;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;font-size:.88rem;color:var(--muted)}
     .site-footer a {color:var(--text);text-decoration:none}
     .site-footer a:hover {color:var(--green);text-decoration:underline}
+    .file-form {display:flex;flex-direction:column;align-items:flex-start;gap:10px;width:100%;max-width:100%;min-width:0}
+    .file-form label {font-size:.92rem;font-weight:600}
+    .file-form input[type="file"] {display:block;width:100%;max-width:100%;min-width:0;font-size:.9rem;padding:8px;border:1px solid #ccd9d2;border-radius:8px;background:var(--side)}
+    .file-form input[type="file"]::file-selector-button {margin-right:10px;padding:6px 10px;border:1px solid #c9d6d0;border-radius:6px;background:#fff;color:var(--ink);font:inherit;font-size:.86rem;font-weight:600;cursor:pointer}
+    .file-form input[type="file"]:focus-visible {outline:2px solid #2b7a68;outline-offset:2px}
+    .entry,.input-line {min-width:0;max-width:100%}
     .danger-card {border-color:#e5beb6;background:#fffafa}
     .danger-btn {background:#a43226;color:#fff}
     .danger-btn:hover {background:#88261c}
-    .sub-delete-warning {margin:10px 0 12px;padding:13px 15px;border:1px solid #d9a097;border-radius:10px;background:#fff4f2;display:flex;flex-direction:column;gap:6px;font-size:.92rem;color:#6e241b}
+    .sub-delete-warning {margin:10px 0 12px;padding:13px 15px;border:1px solid #d9a097;border-radius:10px;background:#fff4f2;display:flex;flex-direction:column;gap:6px;font-size:.92rem;color:#6e241b;min-width:0;max-width:100%}
     .sub-delete-warning p {color:#6e241b;font-size:.9rem;line-height:1.5}
-    .confirm-check {display:flex;align-items:flex-start;gap:9px;margin:0 0 14px;font-size:.9rem;line-height:1.45;color:var(--ink);cursor:pointer}
+    .confirm-check {display:flex;align-items:flex-start;gap:9px;margin:0 0 14px;font-size:.9rem;line-height:1.45;color:var(--ink);cursor:pointer;min-width:0}
     .confirm-check input {margin-top:3px;flex:none;accent-color:#a43226}
     .site-note {padding:8px 11px;border-radius:8px;background:#edf5ef;color:var(--text);font-size:.88rem}
     button:disabled {opacity:.65;cursor:wait}
     @media (max-width:820px) {
       .site-grid,.site-two {grid-template-columns:minmax(0,1fr)}
       .site-legal {padding:20px}
+    }
+    @media (max-width:480px) {
+      .site-nav {padding:16px}
+      .site-main {padding:20px 16px 48px}
+      .site-card {padding:18px 16px}
+      .file-form input[type="file"]::file-selector-button {margin-right:8px;padding:5px 8px}
     }
   </style>
 </head>

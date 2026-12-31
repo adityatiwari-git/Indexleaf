@@ -31,7 +31,7 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `INDEXLEAF_BILLING_PROVIDER` | Optional billing provider adapter (`preview`, `razorpay`, `lemonsqueezy`, or `paddle`). Defaults to `preview`. |
 | `INDEXLEAF_BILLING_WEBHOOK_SECRET` | Optional HMAC-SHA256 secret for `POST /api/billing/webhook/` (verifies `X-Razorpay-Signature`, `X-Signature`, `Paddle-Signature`, or `X-Indexleaf-Signature`). Unset returns `503`. |
 | `INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE` | Optional Paddle `ts` freshness window in seconds (default `5`, matching official Paddle SDKs). |
-| `INDEXLEAF_CHECKOUT_URL` | Optional `https://` hosted checkout link invoked via `POST /account/billing/checkout/` with a server-generated `account_ref` parameter. |
+| `INDEXLEAF_CHECKOUT_URL` | Optional `https://` hosted checkout link. Only `lemonsqueezy` hosted links are enabled here because they document `checkout[custom][account_ref]` round-trip into `meta.custom_data`. Razorpay and Paddle static links stay disabled until server-created checkout APIs are added. |
 | `INDEXLEAF_BILLING_PORTAL_URL` | Optional `https://` self-serve subscription management URL shown to active subscribers on `/account/` and inside the account-deletion warning. |
 | `INDEXLEAF_CONTACT_EMAIL` | Optional project contact email shown on legal pages and sent to NCBI/Crossref during online search. |
 
@@ -39,11 +39,11 @@ The host must terminate HTTPS and replace the forwarded protocol header. Keep th
 
 ## Storage and subscription checks
 
-Run `python run.py migrate` before starting the updated service. Migration 0006 creates a queue of pending PDF deletions and records the latest subscription event time. Migration 0007 creates `CheckoutSession` records that bind checkout attempts to the authenticated account via `account_ref`.
+Run `python run.py migrate` before starting the updated service. Migration 0006 creates a queue of pending PDF deletions and records the latest subscription event time. Migration 0007 creates `CheckoutSession` records that bind checkout attempts to the authenticated account via `account_ref`. Migration 0008 adds checkout expiry, event ordering, a partial unique constraint allowing at most one pending checkout per user, and `UnmatchedBillingEvent` reconciliation records.
 
 For external file storage, schedule `python run.py retry_pdf_deletions` with the web service settings. A failed deletion keeps the opaque file key for retry and returns a pending notice. The command exits with an error while any retries fail. Database-backed PDFs are deleted in the same transaction as their references.
 
-Before opening checkout, test activation, pausing, cancellation, expiry, email mismatch, and delayed events in the chosen provider's sandbox. Ensure the provider forwards `account_ref` in webhook metadata (`notes` or `custom_data`). An HTTPS checkout URL, configured provider and webhook secret are required for the open banner. The app checks recorded period end dates on access. Investigate missing renewal events before the current period ends.
+Before opening checkout, test activation, pausing, cancellation, expiry, email mismatch, missing/unknown references, and delayed events in the chosen provider's sandbox. First purchases require a valid server-created `account_ref` matching account, provider, and plan; email-only webhooks never grant a new subscription. An HTTPS checkout URL, configured provider, and webhook secret are required for the open banner. The app checks recorded period end dates on access. Investigate missing renewal events and `UnmatchedBillingEvent` rows before the current period ends.
 
 ## Online search in a preview
 

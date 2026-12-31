@@ -1,15 +1,16 @@
 {% extends "public_page.html" %}
 {% block title %}Billing status · Indexleaf{% endblock %}
 {% block content %}
-<div style="max-width:640px">
+<div class="account-wrap" style="max-width:640px">
   <h1 style="margin-bottom:8px">Billing status</h1>
   <section class="site-card" style="margin-top:18px">
     {% if view_state == "confirmed" %}
       <span class="site-badge">Payment confirmed</span>
       <h2>Pro is active</h2>
-      <p>Your subscription is confirmed for <strong>{{ user.email }}</strong>.{% if billing.currentPeriodEnd %} {% if billing.cancelAtPeriodEnd %}Access ends{% else %}Renews{% endif %} {{ billing.currentPeriodEnd|date:"M j, Y" }}.{% endif %}</p>
+      <p>Your subscription is confirmed for <strong>{{ user.email }}</strong>.{% if billing.currentPeriodEnd %} {% if billing.cancelAtPeriodEnd %}Access ends{% else %}Renews{% endif %} {{ billing.currentPeriodEnd|date:"M j, Y" }} (will {% if billing.cancelAtPeriodEnd %}not {% endif %}renew).{% endif %}</p>
       <div class="site-cta" style="margin-top:8px">
         <a class="btn primary" href="/">Open library</a>
+        {% if billing.portalUrl %}<a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a>{% endif %}
         <a class="btn outline" href="/account/">Account settings</a>
       </div>
     {% elif view_state == "mismatched" %}
@@ -23,20 +24,84 @@
     {% elif view_state == "pending" %}
       <span class="site-badge draft">Pending confirmation</span>
       <h2>Waiting for your payment provider</h2>
-      <p>We haven't received final confirmation yet. This usually takes a few seconds after checkout completes. Your Free library remains available in the meantime.</p>
+      <p>We haven't received final confirmation yet.{% if latest_checkout and latest_checkout.expires_at %} This attempt expires {{ latest_checkout.expires_at|date:"M j, Y H:i" }} UTC if unpaid.{% endif %} Your Free library remains available in the meantime.</p>
       <div class="site-cta" style="margin-top:8px">
-        <a class="btn outline" href="/account/billing/status/">Refresh status</a>
+        {% if resume_url %}<a class="btn primary" href="{{ resume_url }}">Resume checkout</a>{% endif %}
+        <a class="btn outline" href="/account/billing/status/{% if latest_checkout %}?attempt={{ latest_checkout.reference }}{% endif %}">Refresh status</a>
+        {% if latest_checkout %}
+          <form method="post" action="/account/billing/cancel/">
+            {% csrf_token %}
+            <input type="hidden" name="attempt" value="{{ latest_checkout.reference }}">
+            <button class="btn light" type="submit">Cancel pending checkout</button>
+          </form>
+        {% endif %}
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "canceled" %}
+      <span class="site-badge draft">Checkout canceled</span>
+      <h2>Checkout canceled before activation</h2>
+      <p>This new checkout attempt was canceled and no subscription was started. Existing account data is untouched.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.canStartCheckout %}
+          <form method="post" action="/account/billing/checkout/">
+            {% csrf_token %}
+            <button class="btn primary" type="submit">Start a new checkout</button>
+          </form>
+        {% endif %}
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "expired" %}
+      <span class="site-badge draft">Checkout expired</span>
+      <h2>Checkout expired before confirmation</h2>
+      <p>This checkout attempt timed out before payment confirmation. No subscription was activated. If you were charged, contact support before paying again.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.canStartCheckout %}
+          <form method="post" action="/account/billing/checkout/">
+            {% csrf_token %}
+            <button class="btn primary" type="submit">Try again</button>
+          </form>
+        {% endif %}
         <a class="btn outline" href="/account/">Account settings</a>
       </div>
     {% elif view_state == "failed" %}
-      <span class="site-badge warn">Payment incomplete</span>
+      <span class="site-badge warn">Payment failed</span>
       <h2>No upgrade was applied</h2>
-      <p>Your checkout was canceled, failed, or needs an updated payment method. No account data was lost, and your Free limits remain available.</p>
+      <p>Your payment could not be completed. No account data was lost, and your Free limits remain available.</p>
       <div class="site-cta" style="margin-top:8px">
-        {% if billing.portalUrl %}
-          <a class="btn primary" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a>
-        {% elif billing.liveBillingEnabled %}
-          <a class="btn primary" href="/pricing/">Try again</a>
+        {% if billing.canStartCheckout %}
+          <form method="post" action="/account/billing/checkout/">
+            {% csrf_token %}
+            <button class="btn primary" type="submit">Try again</button>
+          </form>
+        {% endif %}
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "past_due" %}
+      <span class="site-badge warn">Payment past due</span>
+      <h2>Action needed on your subscription</h2>
+      <p>Your payment provider reported a past-due renewal. Update your payment method to avoid losing Pro access.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.portalUrl %}<a class="btn primary" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a>{% endif %}
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "paused" %}
+      <span class="site-badge draft">Subscription paused</span>
+      <h2>Your subscription is paused</h2>
+      <p>Free limits apply while your subscription is paused.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.portalUrl %}<a class="btn primary" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a>{% endif %}
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "subscription_canceled" %}
+      <span class="site-badge">Subscription canceled</span>
+      <h2>Your paid subscription has ended</h2>
+      <p>Your account is now on the Free plan. Your saved research remains available.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.canStartCheckout %}
+          <form method="post" action="/account/billing/checkout/">
+            {% csrf_token %}
+            <button class="btn primary" type="submit">Upgrade to Pro</button>
+          </form>
         {% endif %}
         <a class="btn outline" href="/account/">Account settings</a>
       </div>

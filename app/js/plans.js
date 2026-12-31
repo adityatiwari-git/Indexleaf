@@ -7,6 +7,22 @@ export function usage(state) {
   return {used, total, remaining:Math.max(0, total - used)}
 }
 
+export function verifyDismissKey(userId) {
+  const clean = String(userId ?? "").trim()
+  if (!clean) return null
+  return "indexleaf-verify-dismissed:" + clean
+}
+
+export function shouldShowVerifyNotice({ userId, emailVerified, storage } = {}) {
+  const key = verifyDismissKey(userId)
+  if (!key || emailVerified !== false) return false
+  try {
+    return storage?.getItem(key) !== "1"
+  } catch {
+    return true
+  }
+}
+
 export function planMeter(state) {
   const {used, total} = usage(state)
   return `<button class="plan-meter" data-do="plans" title="View plans and library usage">

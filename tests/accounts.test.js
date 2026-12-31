@@ -30,3 +30,29 @@ test("new accounts start empty and keep the examples separate", () => {
   assert.ok(account.papers.every(p => p.sample))
   assert.equal(guest.papers.length, 13)
 })
+
+test("email verification reminder dismissal is scoped by internal user ID, not shared or keyed by email", async () => {
+  const plans = await import("../app/js/plans.js")
+  assert.equal(typeof plans.verifyDismissKey, "function")
+  assert.equal(typeof plans.shouldShowVerifyNotice, "function")
+  const store = new Map()
+  const storage = {
+    getItem: key => store.has(key) ? store.get(key) : null,
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: key => store.delete(key),
+  }
+  const keyA = plans.verifyDismissKey("101")
+  const keyB = plans.verifyDismissKey("202")
+  assert.ok(keyA && keyB && keyA !== keyB)
+  assert.equal(plans.verifyDismissKey(""), null)
+  assert.doesNotMatch(keyA, /@/)
+  // User A dismisses the reminder in this tab.
+  storage.setItem(keyA, "1")
+  assert.equal(plans.shouldShowVerifyNotice({userId:"101", emailVerified:false, storage}), false)
+  // User B signs in on the same tab and must still see the reminder.
+  assert.equal(plans.shouldShowVerifyNotice({userId:"202", emailVerified:false, storage}), true)
+  // Once B verifies their email, the reminder disappears.
+  assert.equal(plans.shouldShowVerifyNotice({userId:"202", emailVerified:true, storage}), false)
+  // Guests never see the reminder.
+  assert.equal(plans.shouldShowVerifyNotice({userId:"", emailVerified:false, storage}), false)
+})

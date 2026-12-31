@@ -1,4 +1,4 @@
-"""Tests for Razorpay, Lemon Squeezy, and Paddle webhook adapters and safe checkout/portal links."""
+"""Tests for billing adapters, checkout binding, duplicate prevention, deletion safety, and durable status."""
 import hashlib
 import hmac
 import json
@@ -6,10 +6,11 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import Client, TestCase, override_settings
+from django.db import IntegrityError, transaction
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
-from .billing import compute_signature
-from .models import BillingEvent, CheckoutSession, PendingDocumentDeletion, Subscription
+from .billing import compute_signature, start_or_resume_checkout
+from .models import BillingEvent, CheckoutSession, PendingDocumentDeletion, Subscription, UnmatchedBillingEvent
 from .plans import plan_for
 from .tests import EMAIL, PASS, register, token
 
@@ -17,6 +18,17 @@ from .tests import EMAIL, PASS, register, token
 def _paddle_sig(secret, ts, raw_body):
     digest = hmac.new(secret.encode("utf-8"), ts.encode("utf-8") + b":" + raw_body, hashlib.sha256).hexdigest()
     return f"ts={ts};h1={digest}"
+
+
+def _make_checkout(user, provider, reference, *, status="pending", plan="pro", minutes=30):
+    return CheckoutSession.objects.create(
+        reference=reference,
+        user=user,
+        provider=provider,
+        plan=plan,
+        status=status,
+        expires_at=timezone.now() + timedelta(minutes=minutes),
+    )
 
 
 class ProviderBillingAdapterTests(TestCase):
@@ -27,6 +39,7 @@ class ProviderBillingAdapterTests(TestCase):
 
     @override_settings(BILLING_PROVIDER="razorpay", BILLING_WEBHOOK_SECRET="rzp_whsec_test")
     def test_razorpay_webhook_activation_replay_and_cancellation(self):
+        session = _make_checkout(self.user, "razorpay", "ilc_rzp_adapter")
         payload = {
             "event": "subscription.activated",
             "created_at": 1798600000,
@@ -36,7 +49,7 @@ class ProviderBillingAdapterTests(TestCase):
                         "id": "sub_rzp_1",
                         "customer_id": "cust_rzp_1",
                         "current_end": int((timezone.now() + timedelta(days=30)).timestamp()),
-                        "notes": {"user_email": EMAIL, "plan": "pro"},
+                        "notes": {"account_ref": session.reference, "user_email": EMAIL, "plan": "pro"},
                     }
                 }
             },
@@ -57,7 +70,11 @@ class ProviderBillingAdapterTests(TestCase):
         self.assertTrue(replay.json().get("duplicate"))
         self.assertEqual(BillingEvent.objects.count(), 1)
 
-        cancel_payload = {**payload, "event": "subscription.cancelled"}
+        cancel_payload = {
+            **payload,
+            "event": "subscription.cancelled",
+            "payload": {"subscription": {"entity": {"id": "sub_rzp_1"}}},
+        }
         cancel_raw = json.dumps(cancel_payload).encode("utf-8")
         res2 = self.client.post(
             "/api/billing/webhook/",
@@ -71,11 +88,12 @@ class ProviderBillingAdapterTests(TestCase):
 
     @override_settings(BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="ls_whsec_test")
     def test_lemonsqueezy_webhook_activation_and_cancellation(self):
+        session = _make_checkout(self.user, "lemonsqueezy", "ilc_ls_adapter")
         payload = {
             "meta": {
                 "event_name": "subscription_created",
                 "event_id": "ls_evt_1",
-                "custom_data": {"user_email": EMAIL, "plan": "pro"},
+                "custom_data": {"account_ref": session.reference, "user_email": EMAIL, "plan": "pro"},
             },
             "data": {
                 "id": "sub_ls_1",
@@ -97,8 +115,8 @@ class ProviderBillingAdapterTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(plan_for(self.user), "pro")
 
-        payload["meta"]["event_name"] = "subscription_expired"
-        payload["meta"]["event_id"] = "ls_evt_2"
+        # Subsequent expiry works by (provider, subscription_id) without custom_data.
+        payload["meta"] = {"event_name": "subscription_expired", "event_id": "ls_evt_2"}
         raw2 = json.dumps(payload).encode("utf-8")
         self.client.post(
             "/api/billing/webhook/",
@@ -110,6 +128,7 @@ class ProviderBillingAdapterTests(TestCase):
 
     @override_settings(BILLING_PROVIDER="paddle", BILLING_WEBHOOK_SECRET="pdl_whsec_test")
     def test_paddle_timestamped_signature_and_events(self):
+        session = _make_checkout(self.user, "paddle", "ilc_pdl_adapter")
         now_ts = str(int(timezone.now().timestamp()))
         payload = {
             "event_id": "pdl_evt_1",
@@ -117,7 +136,7 @@ class ProviderBillingAdapterTests(TestCase):
             "data": {
                 "id": "sub_pdl_1",
                 "customer_id": "ctm_pdl_1",
-                "custom_data": {"user_email": EMAIL, "plan": "pro"},
+                "custom_data": {"account_ref": session.reference, "user_email": EMAIL, "plan": "pro"},
                 "current_billing_period": {"ends_at": (timezone.now() + timedelta(days=30)).isoformat()},
             },
         }
@@ -135,7 +154,11 @@ class ProviderBillingAdapterTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(plan_for(self.user), "pro")
 
-        cancel = {**payload, "event_id": "pdl_evt_2", "event_type": "subscription.canceled"}
+        cancel = {
+            "event_id": "pdl_evt_2",
+            "event_type": "subscription.canceled",
+            "data": {"id": "sub_pdl_1"},
+        }
         raw2 = json.dumps(cancel).encode("utf-8")
         self.client.post(
             "/api/billing/webhook/",
@@ -157,29 +180,56 @@ class BillingLinksTests(TestCase):
         self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
         csrf = token(self.client, "/account/")
         res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
-        self.assertRedirects(res, "/account/billing/status/?state=disabled")
+        self.assertRedirects(res, "/account/billing/status/")
+        self.assertContains(self.client.get("/account/billing/status/"), "Billing preview")
 
     @override_settings(
         BILLING_PROVIDER="razorpay",
         BILLING_WEBHOOK_SECRET="rzp_whsec_live",
         CHECKOUT_URL="https://rzp.io/l/indexleaf-pro",
-        BILLING_PORTAL_URL="https://dashboard.razorpay.com/portal",
     )
-    def test_https_checkout_and_portal_links_appear_when_configured(self):
+    def test_static_razorpay_link_stays_disabled_without_verified_metadata_round_trip(self):
+        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
+        csrf = token(self.client, "/account/")
+        res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+        self.assertRedirects(res, "/account/billing/status/")
+        self.assertEqual(CheckoutSession.objects.count(), 0)
+
+    @override_settings(
+        BILLING_PROVIDER="paddle",
+        BILLING_WEBHOOK_SECRET="pdl_whsec_live",
+        CHECKOUT_URL="https://buy.paddle.com/pro",
+    )
+    def test_static_paddle_link_stays_disabled_without_server_checkout(self):
+        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
+
+    @override_settings(
+        BILLING_PROVIDER="lemonsqueezy",
+        BILLING_WEBHOOK_SECRET="ls_whsec_live",
+        CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+        BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
+    )
+    def test_lemonsqueezy_checkout_uses_documented_custom_data_param(self):
         self.assertContains(self.client.get("/account/"), "/account/billing/checkout/")
         self.assertContains(self.client.get("/pricing/"), "/account/billing/checkout/")
         csrf = token(self.client, "/account/")
         checkout_res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
         self.assertEqual(checkout_res.status_code, 302)
         target = urlsplit(checkout_res["Location"])
-        self.assertEqual(f"{target.scheme}://{target.netloc}{target.path}", "https://rzp.io/l/indexleaf-pro")
-        ref = parse_qs(target.query).get("account_ref", [""])[0]
+        self.assertEqual(
+            f"{target.scheme}://{target.netloc}{target.path}",
+            "https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+        )
+        ref = parse_qs(target.query).get("checkout[custom][account_ref]", [""])[0]
         self.assertTrue(ref.startswith("ilc_"))
-        self.assertTrue(CheckoutSession.objects.filter(reference=ref, provider="razorpay", status="pending").exists())
+        session = CheckoutSession.objects.get(reference=ref, provider="lemonsqueezy", status="pending")
+        self.assertIsNotNone(session.expires_at)
 
         user = get_user_model().objects.get(username=EMAIL)
-        Subscription.objects.create(user=user, provider="razorpay", plan="pro", status="active")
-        self.assertContains(self.client.get("/account/"), "https://dashboard.razorpay.com/portal")
+        Subscription.objects.create(user=user, provider="lemonsqueezy", plan="pro", status="active")
+        self.assertContains(self.client.get("/account/"), "https://app.lemonsqueezy.com/my-orders")
 
 
 class SubscriptionLifecycleTests(TestCase):
@@ -216,36 +266,42 @@ class SubscriptionLifecycleTests(TestCase):
         self.assertEqual(plan_for(self.user), "free")
         self.assertNotContains(self.client.get("/account/"), "Renews")
 
-    @override_settings(BILLING_PROVIDER="razorpay", BILLING_WEBHOOK_SECRET="only-for-tests", CHECKOUT_URL="")
+    @override_settings(BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="only-for-tests", CHECKOUT_URL="")
     def test_secret_without_checkout_is_preview(self):
         self.assertNotContains(self.client.get("/pricing/"), "Subscriptions open")
         self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
 
     def test_razorpay_auth_activation_pause_and_resume(self):
+        session = _make_checkout(self.user, "razorpay", "ilc_rzp_life")
         for i, (stage, expected) in enumerate([("authenticated", "free"), ("activated", "pro"),
                                                ("paused", "free"), ("resumed", "pro")]):
-            entity = {"id": "sub_123", "notes": {"user_email": EMAIL} if i == 0 else {},
-                      "current_end": int(self.future.timestamp())}
+            notes = {"account_ref": session.reference, "user_email": EMAIL} if i == 0 else {}
+            entity = {"id": "sub_123", "notes": notes, "current_end": int(self.future.timestamp())}
             payload = {"event": "subscription." + stage, "created_at": int(self.now.timestamp()) + i,
                        "payload": {"subscription": {"entity": entity}}}
             self.deliver("razorpay", payload, stage)
             self.assertEqual(plan_for(self.user), expected, stage)
 
     def test_late_authentication_does_not_undo_activation(self):
-        for stage in ("activated", "authenticated"):
+        session = _make_checkout(self.user, "razorpay", "ilc_rzp_late")
+        for i, stage in enumerate(("activated", "authenticated")):
+            notes = {"account_ref": session.reference, "user_email": EMAIL} if i == 0 else {}
             self.deliver("razorpay", {
                 "event": "subscription." + stage, "created_at": int(self.now.timestamp()),
-                "payload": {"subscription": {"entity": {"id": "sub_123", "notes": {"user_email": EMAIL}}}},
+                "payload": {"subscription": {"entity": {"id": "sub_123", "notes": notes}}},
             }, stage)
         self.assertEqual(plan_for(self.user), "pro")
 
     def test_lemonsqueezy_access_continues_until_actual_expiry(self):
+        session = _make_checkout(self.user, "lemonsqueezy", "ilc_ls_life")
         for i, stage in enumerate(["created", "cancelled", "expired"]):
+            meta = {"event_name": "subscription_" + stage, "event_id": stage}
+            if i == 0:
+                meta["custom_data"] = {"account_ref": session.reference, "user_email": EMAIL}
             attrs = {"user_email": EMAIL, "cancelled": i > 0, "ends_at": self.future.isoformat(),
                      "renews_at": (self.future + timedelta(days=30)).isoformat(),
                      "updated_at": (self.now + timedelta(seconds=i)).isoformat()}
-            payload = {"meta": {"event_name": "subscription_" + stage, "event_id": stage},
-                       "data": {"id": "sub_1", "attributes": attrs}}
+            payload = {"meta": meta, "data": {"id": "sub_1", "attributes": attrs}}
             self.deliver("lemonsqueezy", payload, stage)
             if stage == "cancelled":
                 sub = Subscription.objects.get(user=self.user)
@@ -254,14 +310,17 @@ class SubscriptionLifecycleTests(TestCase):
             self.assertEqual(plan_for(self.user), "free" if stage == "expired" else "pro")
 
     def test_paddle_out_of_order_updates_and_canceled_status(self):
-        def send(tag, kind, status, offset):
+        session = _make_checkout(self.user, "paddle", "ilc_pdl_life")
+
+        def send(tag, kind, status, offset, with_ref=False):
+            custom = {"account_ref": session.reference, "user_email": EMAIL} if with_ref else {}
             payload = {"event_id": tag, "event_type": "subscription." + kind,
                        "occurred_at": (self.now + timedelta(seconds=offset)).isoformat(),
-                       "data": {"id": "sub_2", "status": status, "custom_data": {"user_email": EMAIL},
+                       "data": {"id": "sub_2", "status": status, "custom_data": custom,
                                 "current_billing_period": {"ends_at": self.future.isoformat()}}}
             return self.deliver("paddle", payload, tag)
 
-        send("a", "activated", "active", 1)
+        send("a", "activated", "active", 1, with_ref=True)
         send("c", "canceled", "canceled", 3)
         self.assertEqual(send("b", "updated", "active", 2)["ignored"], "stale")
         self.assertEqual(plan_for(self.user), "free")
@@ -273,6 +332,7 @@ class SubscriptionLifecycleTests(TestCase):
 class PaddleSignatureFreshnessTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.session = _make_checkout(self.user, "paddle", "ilc_pdl_fresh")
         self.client = Client()
         self.now = timezone.now()
 
@@ -284,7 +344,7 @@ class PaddleSignatureFreshnessTests(TestCase):
             "data": {
                 "id": "sub_pdl_fresh",
                 "status": "active" if event_type == "subscription.activated" else "canceled",
-                "custom_data": {"user_email": EMAIL, "plan": "pro"},
+                "custom_data": {"account_ref": self.session.reference, "user_email": EMAIL, "plan": "pro"},
                 "current_billing_period": {"ends_at": (self.now + timedelta(days=30)).isoformat()},
             },
         }).encode("utf-8")
@@ -339,12 +399,14 @@ class PaddleSignatureFreshnessTests(TestCase):
 
 
 @override_settings(
-    BILLING_PROVIDER="razorpay",
-    BILLING_WEBHOOK_SECRET="rzp_bind_secret",
-    CHECKOUT_URL="https://rzp.io/l/indexleaf-pro",
-    BILLING_PORTAL_URL="https://dashboard.razorpay.com/portal",
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_bind_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+    BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
 )
-class CheckoutBindingAndMismatchTests(TestCase):
+class FirstPurchaseBindingTests(TestCase):
+    """Fix 1: never credit a first purchase from email alone; require a valid server reference."""
+
     def setUp(self):
         cache.clear()
         self.buyer = get_user_model().objects.create_user(username="buyer@example.test", email="buyer@example.test", password=PASS)
@@ -352,107 +414,219 @@ class CheckoutBindingAndMismatchTests(TestCase):
         self.client = Client(enforce_csrf_checks=True)
         self.client.force_login(self.buyer)
 
-    def _post_razorpay(self, payload, event_id):
-        raw = json.dumps(payload).encode("utf-8")
-        return self.client.post(
-            "/api/billing/webhook/",
-            data=raw,
-            content_type="application/json",
-            HTTP_X_RAZORPAY_SIGNATURE=compute_signature("rzp_bind_secret", raw),
-            HTTP_X_RAZORPAY_EVENT_ID=event_id,
-        )
-
-    def test_mismatched_checkout_email_upgrades_account_ref_owner_only(self):
-        csrf = token(self.client, "/account/")
-        start = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
-        ref = parse_qs(urlsplit(start["Location"]).query)["account_ref"][0]
-
+    def _post_ls(self, event_id, event_name="subscription_created", *, sub_id="sub_ls_bind",
+                 email="other@example.test", custom_data=None, offset=0):
         payload = {
-            "event": "subscription.activated",
-            "created_at": int(timezone.now().timestamp()),
-            "payload": {
-                "subscription": {
-                    "entity": {
-                        "id": "sub_mismatch_1",
-                        "current_end": int((timezone.now() + timedelta(days=30)).timestamp()),
-                        "notes": {"account_ref": ref, "user_email": "other@example.test", "plan": "pro"},
-                    }
-                }
+            "meta": {"event_name": event_name, "event_id": event_id, "custom_data": custom_data or {}},
+            "data": {
+                "id": sub_id,
+                "attributes": {
+                    "user_email": email,
+                    "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
+                    "updated_at": (timezone.now() + timedelta(seconds=offset)).isoformat(),
+                },
             },
         }
-        res = self._post_razorpay(payload, "evt_mismatch_1")
+        raw = json.dumps(payload).encode("utf-8")
+        return self.client.post(
+            "/api/billing/webhook/", data=raw, content_type="application/json",
+            HTTP_X_SIGNATURE=compute_signature("ls_bind_secret", raw),
+        )
+
+    def test_valid_ref_with_other_users_email_upgrades_only_ref_owner(self):
+        csrf = token(self.client, "/account/")
+        start = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+        ref = parse_qs(urlsplit(start["Location"]).query)["checkout[custom][account_ref]"][0]
+
+        res = self._post_ls("ls_bind_mismatch", custom_data={"account_ref": ref, "user_email": "other@example.test"})
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.json().get("emailMismatch"))
         self.assertEqual(plan_for(self.buyer), "pro")
         self.assertEqual(plan_for(self.other), "free")
         session = CheckoutSession.objects.get(reference=ref)
         self.assertEqual(session.status, "mismatched")
-        self.assertEqual(session.checkout_email, "other@example.test")
-        status_page = self.client.get("/account/billing/status/")
-        self.assertContains(status_page, "different checkout email")
-        self.assertContains(status_page, "other@example.test")
+        self.assertContains(self.client.get(f"/account/billing/status/?attempt={ref}"), "different checkout email")
 
-    def test_unknown_account_ref_never_falls_back_to_email(self):
-        payload = {
-            "event": "subscription.activated",
-            "created_at": int(timezone.now().timestamp()),
-            "payload": {
-                "subscription": {
-                    "entity": {
-                        "id": "sub_badref_1",
-                        "notes": {"account_ref": "ilc_nonexistent", "user_email": "other@example.test", "plan": "pro"},
-                    }
-                }
-            },
-        }
-        res = self._post_razorpay(payload, "evt_badref_1")
+    def test_missing_ref_with_other_users_email_upgrades_neither_and_logs_reconciliation(self):
+        _make_checkout(self.buyer, "lemonsqueezy", "ilc_buyer_pending")
+        res = self._post_ls("ls_bind_missing", email="other@example.test", custom_data={})
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json().get("ignored"), "unknown_checkout_ref")
+        self.assertEqual(res.json().get("ignored"), "missing_checkout_ref")
+        self.assertEqual(plan_for(self.buyer), "free")
+        self.assertEqual(plan_for(self.other), "free")
+        case = UnmatchedBillingEvent.objects.get(event_id="ls_bind_missing")
+        self.assertEqual(case.reason, "missing_checkout_ref")
+        # Duplicate replay must not create a second reconciliation row.
+        dup = self._post_ls("ls_bind_missing", email="other@example.test", custom_data={})
+        self.assertTrue(dup.json().get("duplicate"))
+        self.assertEqual(UnmatchedBillingEvent.objects.count(), 1)
+
+    def test_unknown_expired_canceled_plan_mismatch_and_conflicting_refs_upgrade_neither(self):
+        unknown = self._post_ls("ls_bad_unknown", custom_data={"account_ref": "ilc_does_not_exist"})
+        self.assertEqual(unknown.json().get("ignored"), "unknown_checkout_ref")
+
+        expired = _make_checkout(self.buyer, "lemonsqueezy", "ilc_expired_ref", minutes=-5)
+        res_exp = self._post_ls("ls_bad_expired", custom_data={"account_ref": expired.reference})
+        self.assertEqual(res_exp.json().get("ignored"), "expired_checkout_ref")
+
+        canceled = _make_checkout(self.buyer, "lemonsqueezy", "ilc_canceled_ref", status="canceled")
+        res_can = self._post_ls("ls_bad_canceled", custom_data={"account_ref": canceled.reference})
+        self.assertEqual(res_can.json().get("ignored"), "canceled_checkout_ref")
+
+        active_ref = _make_checkout(self.buyer, "lemonsqueezy", "ilc_plan_ref")
+        res_plan = self._post_ls("ls_bad_plan", custom_data={"account_ref": active_ref.reference, "plan": "free"})
+        self.assertEqual(res_plan.json().get("ignored"), "plan_mismatch")
+
+        # Mark one subscription ID onto an existing session and try reusing it with another sub_id.
+        used = _make_checkout(self.buyer, "lemonsqueezy", "ilc_conflict_ref", status="confirmed")
+        used.subscription_id = "sub_original"
+        used.save(update_fields=["subscription_id"])
+        res_conf = self._post_ls("ls_bad_conflict", sub_id="sub_other", custom_data={"account_ref": used.reference})
+        self.assertEqual(res_conf.json().get("ignored"), "conflicting_checkout_ref")
+
+        self.assertEqual(plan_for(self.buyer), "free")
         self.assertEqual(plan_for(self.other), "free")
 
     def test_cross_account_linked_subscription_is_rejected(self):
-        Subscription.objects.create(user=self.other, provider="razorpay", subscription_id="sub_taken", plan="pro", status="active")
-        session = CheckoutSession.objects.create(reference="ilc_buyer_cross", user=self.buyer, provider="razorpay", plan="pro")
-        payload = {
-            "event": "subscription.activated",
-            "created_at": int(timezone.now().timestamp()),
-            "payload": {
-                "subscription": {
-                    "entity": {
-                        "id": "sub_taken",
-                        "notes": {"account_ref": session.reference, "plan": "pro"},
-                    }
-                }
-            },
-        }
-        res = self._post_razorpay(payload, "evt_cross_1")
-        self.assertEqual(res.status_code, 200)
+        Subscription.objects.create(user=self.other, provider="lemonsqueezy", subscription_id="sub_taken", plan="pro", status="active")
+        session = _make_checkout(self.buyer, "lemonsqueezy", "ilc_buyer_cross")
+        res = self._post_ls("ls_cross_1", sub_id="sub_taken", custom_data={"account_ref": session.reference})
         self.assertEqual(res.json().get("ignored"), "account_mismatch")
         session.refresh_from_db()
         self.assertEqual(session.status, "failed")
         self.assertEqual(plan_for(self.buyer), "free")
 
-    def test_status_page_does_not_trust_spoofed_confirmed_query_param(self):
-        CheckoutSession.objects.create(reference="ilc_pending_1", user=self.buyer, provider="razorpay", status="pending")
-        res = self.client.get("/account/billing/status/?state=confirmed")
-        self.assertContains(res, "Pending confirmation")
-        self.assertNotContains(res, "Pro is active")
-
-        failed = self.client.get("/account/billing/status/?state=failed")
-        self.assertContains(failed, "Payment incomplete")
+    def test_established_renewal_works_without_account_ref(self):
+        Subscription.objects.create(
+            user=self.buyer, provider="lemonsqueezy", subscription_id="sub_renew_1",
+            plan="pro", status="active", current_period_end=timezone.now() + timedelta(days=5),
+        )
+        res = self._post_ls("ls_renew_evt", event_name="subscription_updated", sub_id="sub_renew_1", custom_data={})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(plan_for(self.buyer), "pro")
 
 
 @override_settings(
-    BILLING_PROVIDER="paddle",
-    BILLING_WEBHOOK_SECRET="pdl_del_secret",
-    BILLING_PORTAL_URL="https://billing.paddle.com/portal",
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_dup_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+    BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
 )
-class AccountDeletionSubscriptionWarningTests(TestCase):
+class DuplicateCheckoutPreventionTests(TransactionTestCase):
+    """Fix 2: single eligibility rule across UI, POST handler, and database constraint."""
+
     def setUp(self):
         cache.clear()
         self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
         self.client = Client(enforce_csrf_checks=True)
         self.client.force_login(self.user)
+
+    def test_active_scheduled_cancel_and_paused_subscribers_cannot_start_new_checkout(self):
+        sub = Subscription.objects.create(
+            user=self.user, provider="lemonsqueezy", subscription_id="sub_active",
+            plan="pro", status="active", current_period_end=timezone.now() + timedelta(days=15),
+        )
+        for status, cancel_end in (("active", False), ("active", True), ("paused", False)):
+            sub.status = status
+            sub.cancel_at_period_end = cancel_end
+            sub.save()
+            self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
+            self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+            csrf = token(self.client, "/account/")
+            res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+            self.assertRedirects(res, "/account/billing/status/")
+            self.assertEqual(CheckoutSession.objects.count(), 0)
+
+    def test_repeated_clicks_and_db_constraint_prevent_duplicate_pending_sessions(self):
+        csrf = token(self.client, "/account/")
+        first = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(first.status_code, 302)
+        self.assertEqual(CheckoutSession.objects.filter(user=self.user, status="pending").count(), 1)
+        pending = CheckoutSession.objects.get(user=self.user, status="pending")
+
+        # Pricing and Account no longer show Upgrade; direct POST redirects to the existing pending attempt.
+        self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
+        second = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+        self.assertRedirects(second, f"/account/billing/status/?attempt={pending.reference}")
+        self.assertEqual(CheckoutSession.objects.filter(user=self.user).count(), 1)
+
+        state, resumed, url = start_or_resume_checkout(self.user)
+        self.assertEqual((state, resumed.reference, url), ("pending", pending.reference, ""))
+
+        # DB-level partial unique constraint backs up application locking on SQLite and PostgreSQL.
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                _make_checkout(self.user, "lemonsqueezy", "ilc_db_dup")
+
+    def test_retry_allowed_after_verified_cancel_or_expiry(self):
+        _make_checkout(self.user, "lemonsqueezy", "ilc_old_exp", minutes=-10)
+        self.assertContains(self.client.get("/pricing/"), "Upgrade to Pro")
+        csrf = token(self.client, "/account/")
+        res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(CheckoutSession.objects.filter(user=self.user, status="expired").count(), 1)
+        self.assertEqual(CheckoutSession.objects.filter(user=self.user, status="pending").count(), 1)
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_del_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+    BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
+)
+class AccountDeletionSubscriptionWarningTests(TestCase):
+    """Fix 3: block deletion during unresolved checkout and warn for external subscriptions."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.other = get_user_model().objects.create_user(username="bystander@example.test", email="bystander@example.test", password=PASS)
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+
+    def test_pending_checkout_warns_blocks_deletion_until_canceled_and_handles_late_webhook(self):
+        session = _make_checkout(self.user, "lemonsqueezy", "ilc_pending_del")
+        page = self.client.get("/account/")
+        self.assertContains(page, "Payment confirmation pending")
+        self.assertContains(page, f"/account/billing/status/?attempt={session.reference}")
+
+        csrf = token(self.client, "/account/")
+        blocked = self.client.post("/account/delete/", {"password": PASS}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertContains(blocked, "Payment confirmation pending", status_code=409)
+        self.assertTrue(get_user_model().objects.filter(pk=self.user.pk).exists())
+
+        # Cancel abandoned checkout, then delete cleanly.
+        cancel_res = self.client.post("/account/billing/cancel/", {"attempt": session.reference}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertRedirects(cancel_res, f"/account/billing/status/?attempt={session.reference}")
+        deleted = self.client.post("/account/delete/", {"password": PASS}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertContains(deleted, "Your account has been deleted")
+        self.assertFalse(get_user_model().objects.filter(pk=self.user.pk).exists())
+
+        # Late webhook for closed account must never recreate it or upgrade another user.
+        payload = {
+            "meta": {
+                "event_name": "subscription_created",
+                "event_id": "ls_late_after_delete",
+                "custom_data": {"account_ref": session.reference, "user_email": "bystander@example.test"},
+            },
+            "data": {"id": "sub_late_1", "attributes": {"user_email": "bystander@example.test"}},
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        late = Client().post(
+            "/api/billing/webhook/", data=raw, content_type="application/json",
+            HTTP_X_SIGNATURE=compute_signature("ls_del_secret", raw),
+        )
+        self.assertEqual(late.status_code, 200)
+        self.assertEqual(late.json().get("ignored"), "unknown_checkout_ref")
+        self.assertFalse(get_user_model().objects.filter(username=EMAIL).exists())
+        self.assertEqual(plan_for(self.other), "free")
+
+    def test_expired_pending_checkout_does_not_block_deletion(self):
+        _make_checkout(self.user, "lemonsqueezy", "ilc_exp_del", minutes=-10)
+        csrf = token(self.client, "/account/")
+        res = self.client.post("/account/delete/", {"password": PASS}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(get_user_model().objects.filter(pk=self.user.pk).exists())
 
     def test_active_external_subscription_warns_and_requires_acknowledgement(self):
         Subscription.objects.create(
@@ -461,7 +635,7 @@ class AccountDeletionSubscriptionWarningTests(TestCase):
         )
         page = self.client.get("/account/")
         self.assertContains(page, "does <strong>not</strong> automatically cancel")
-        self.assertContains(page, "https://billing.paddle.com/portal")
+        self.assertContains(page, "https://app.lemonsqueezy.com/my-orders")
         self.assertContains(page, "confirm_subscription_cancel")
 
         csrf = token(self.client, "/account/")
@@ -485,3 +659,80 @@ class AccountDeletionSubscriptionWarningTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertFalse(PendingDocumentDeletion.objects.exists())
         self.assertFalse(get_user_model().objects.filter(pk=self.user.pk).exists())
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_status_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+)
+class DurableCheckoutStatusTests(TestCase):
+    """Fix 4: checkout status survives refresh, new tab, and re-login; URL params never override state."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.other = get_user_model().objects.create_user(username="foreign@example.test", email="foreign@example.test", password=PASS)
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+
+    def _webhook(self, event_id, event_name, ref, *, sub_id="sub_stat", offset=0):
+        payload = {
+            "meta": {"event_name": event_name, "event_id": event_id, "custom_data": {"account_ref": ref}},
+            "data": {
+                "id": sub_id,
+                "attributes": {
+                    "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
+                    "updated_at": (timezone.now() + timedelta(seconds=offset)).isoformat(),
+                },
+            },
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        return self.client.post(
+            "/api/billing/webhook/", data=raw, content_type="application/json",
+            HTTP_X_SIGNATURE=compute_signature("ls_status_secret", raw),
+        )
+
+    def test_cancel_survives_refresh_new_tab_and_relogin_and_differs_from_paid_cancel(self):
+        session = _make_checkout(self.user, "lemonsqueezy", "ilc_stat_cancel")
+        csrf = token(self.client, "/account/")
+        self.client.post("/account/billing/cancel/", {"attempt": session.reference}, HTTP_X_CSRFTOKEN=csrf)
+
+        for url in (
+            f"/account/billing/status/?attempt={session.reference}",
+            "/account/billing/status/",
+            "/account/billing/status/?state=confirmed",
+        ):
+            self.assertContains(self.client.get(url), "Checkout canceled before activation")
+
+        fresh = Client(enforce_csrf_checks=True)
+        fresh.force_login(self.user)
+        self.assertContains(fresh.get("/account/billing/status/"), "Checkout canceled before activation")
+        self.assertFalse(Subscription.objects.filter(user=self.user).exists())
+
+    def test_spoofed_query_params_and_foreign_attempts_cannot_alter_status(self):
+        own = _make_checkout(self.user, "lemonsqueezy", "ilc_stat_own")
+        foreign = _make_checkout(self.other, "lemonsqueezy", "ilc_stat_foreign", status="confirmed")
+        res = self.client.get(f"/account/billing/status/?attempt={foreign.reference}&state=confirmed")
+        self.assertContains(res, "Pending confirmation")
+        self.assertNotContains(res, "Pro is active")
+
+        failed_spoof = self.client.get(f"/account/billing/status/?attempt={own.reference}&state=failed")
+        self.assertContains(failed_spoof, "Pending confirmation")
+
+    def test_delayed_activation_succeeds_and_older_event_is_ignored(self):
+        session = _make_checkout(self.user, "lemonsqueezy", "ilc_stat_order")
+        ok = self._webhook("evt_stat_ok", "subscription_created", session.reference, offset=10)
+        self.assertEqual(ok.status_code, 200)
+        self.assertContains(self.client.get(f"/account/billing/status/?attempt={session.reference}"), "Pro is active")
+
+        older = self._webhook("evt_stat_old", "subscription_past_due", session.reference, offset=2)
+        self.assertEqual(older.json().get("ignored"), "stale")
+        self.assertContains(self.client.get(f"/account/billing/status/?attempt={session.reference}"), "Pro is active")
+
+    def test_account_page_uses_mobile_safe_restore_layout(self):
+        page = self.client.get("/account/")
+        self.assertContains(page, 'class="account-wrap"')
+        self.assertContains(page, 'class="file-form"')
+        self.assertContains(page, 'id="restore-archive"')
+        self.assertNotContains(page, "body {overflow-x:hidden")

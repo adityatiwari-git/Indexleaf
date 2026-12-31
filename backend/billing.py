@@ -3,11 +3,11 @@ import hashlib
 import hmac
 import json
 import secrets
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.utils import timezone
@@ -15,10 +15,15 @@ from django.http import JsonResponse
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
-from .models import BillingEvent, CheckoutSession, Subscription
+from .models import BillingEvent, CheckoutSession, Subscription, UnmatchedBillingEvent
 from .plans import PLANS, PRO_GROUP, plan_for, subscription_active
 
 SIGNATURE_HEADER = "HTTP_X_INDEXLEAF_SIGNATURE"
+# Hosted redirect links may only carry account_ref when the provider documents URL -> webhook metadata round-trip.
+# Razorpay Payment Pages and Paddle static links require server-created checkout APIs and stay disabled here.
+HOSTED_CHECKOUT_METADATA_PARAMS = {
+    "lemonsqueezy": "checkout[custom][account_ref]",
+}
 VALID_EVENTS = {
     "subscription.activated",
     "subscription.pending",
@@ -38,9 +43,14 @@ def _safe_https_url(value):
     return clean
 
 
+def _checkout_ttl():
+    minutes = int(getattr(settings, "CHECKOUT_SESSION_TTL_MINUTES", 30))
+    return timedelta(minutes=max(1, minutes))
+
+
 def checkout_url():
-    if not settings.BILLING_WEBHOOK_SECRET or settings.BILLING_PROVIDER not in (
-            "razorpay", "lemonsqueezy", "paddle", "custom"):
+    provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
+    if not settings.BILLING_WEBHOOK_SECRET or provider not in HOSTED_CHECKOUT_METADATA_PARAMS:
         return ""
     return _safe_https_url(settings.CHECKOUT_URL)
 
@@ -58,31 +68,106 @@ def has_external_subscription(sub):
     return False
 
 
-def build_checkout_url(base_url, reference):
-    """Append the server-generated account reference to a validated HTTPS checkout URL."""
+def expire_stale_checkouts(user=None, now=None):
+    """Safely expire overdue pending checkout sessions so they never remain stuck forever."""
+    cutoff = now or timezone.now()
+    qs = CheckoutSession.objects.filter(status="pending", expires_at__isnull=False, expires_at__lte=cutoff)
+    if user is not None:
+        qs = qs.filter(user=user)
+    return qs.update(status="expired", note="Checkout expired before confirmation.", updated_at=cutoff)
+
+
+def build_checkout_url(base_url, reference, provider=None):
+    """Append the provider's documented metadata parameter for account_ref to a validated HTTPS URL."""
+    active_provider = str(provider if provider is not None else settings.BILLING_PROVIDER or "").strip().lower()
+    param = HOSTED_CHECKOUT_METADATA_PARAMS.get(active_provider)
     safe = _safe_https_url(base_url)
-    if not safe:
+    if not safe or not param:
         return ""
     parts = urlsplit(safe)
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "account_ref"]
-    query.append(("account_ref", reference))
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in (param, "account_ref")]
+    query.append((param, reference))
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def unresolved_checkout_session(user, now=None):
+    """Return the user's active pending CheckoutSession after expiring any overdue attempts."""
+    expire_stale_checkouts(user, now)
+    return CheckoutSession.objects.filter(user=user, status="pending").order_by("-created_at", "-pk").first()
+
+
+def checkout_eligibility(user, now=None):
+    """Single source of truth for whether a user can start, resume, or manage a Pro subscription."""
+    cutoff = now or timezone.now()
+    expire_stale_checkouts(user, cutoff)
+    sub = Subscription.objects.filter(user=user).first()
+    if sub and sub.provider not in ("", "preview"):
+        if sub.status == "active" and subscription_active(sub):
+            return {"state": "active", "canStart": False, "pendingSession": None, "subscription": sub}
+        if sub.status in ("paused", "past_due", "pending"):
+            return {"state": sub.status, "canStart": False, "pendingSession": None, "subscription": sub}
+    pending = CheckoutSession.objects.filter(user=user, status="pending").order_by("-created_at", "-pk").first()
+    if pending:
+        return {"state": "pending", "canStart": False, "pendingSession": pending, "subscription": sub}
+    if not checkout_url():
+        return {"state": "disabled", "canStart": False, "pendingSession": None, "subscription": sub}
+    return {"state": "eligible", "canStart": True, "pendingSession": None, "subscription": sub}
 
 
 def create_checkout_session(user):
     """Create a pending server-side CheckoutSession bound strictly to the authenticated user."""
-    base = checkout_url()
-    if not base:
+    state, session, target = start_or_resume_checkout(user)
+    if state != "created":
         return None, ""
-    reference = f"ilc_{secrets.token_urlsafe(24)}"
-    session = CheckoutSession.objects.create(
-        reference=reference,
-        user=user,
-        provider=str(settings.BILLING_PROVIDER or "preview").strip().lower(),
-        plan="pro",
-        status="pending",
-    )
-    return session, build_checkout_url(base, reference)
+    return session, target
+
+
+def start_or_resume_checkout(user):
+    """Atomically create one payable CheckoutSession or return the blocking state."""
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            # Lock User row first so concurrent checkout and deletion requests serialize cleanly.
+            get_user_model().objects.select_for_update().get(pk=user.pk)
+            eligibility = checkout_eligibility(user, now)
+            if eligibility["state"] == "pending":
+                return "pending", eligibility["pendingSession"], ""
+            if eligibility["state"] != "eligible":
+                return eligibility["state"], None, ""
+            base = checkout_url()
+            provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
+            reference = f"ilc_{secrets.token_urlsafe(24)}"
+            session = CheckoutSession.objects.create(
+                reference=reference,
+                user=user,
+                provider=provider,
+                plan="pro",
+                status="pending",
+                expires_at=now + _checkout_ttl(),
+            )
+            return "created", session, build_checkout_url(base, reference, provider)
+    except IntegrityError:
+        pending = unresolved_checkout_session(user, now)
+        if pending:
+            return "pending", pending, ""
+        return "disabled", None, ""
+
+
+@transaction.atomic
+def cancel_pending_checkout(user, reference=""):
+    """Cancel only an unresolved pending checkout owned by user; never cancels a paid subscription."""
+    get_user_model().objects.select_for_update().get(pk=user.pk)
+    expire_stale_checkouts(user)
+    qs = CheckoutSession.objects.select_for_update().filter(user=user, status="pending")
+    if reference:
+        qs = qs.filter(reference=reference)
+    session = qs.order_by("-created_at", "-pk").first()
+    if not session:
+        return None
+    session.status = "canceled"
+    session.note = "Checkout canceled before completion."
+    session.save(update_fields=["status", "note", "updated_at"])
+    return session
 
 
 def compute_signature(secret, raw_body):
@@ -222,7 +307,7 @@ def _normalize_razorpay(payload, request):
         "user_email": email,
         "customer_id": str(sub.get("customer_id") or "")[:120],
         "subscription_id": sub_id[:120],
-        "plan": str(notes.get("plan") or "pro").strip().lower(),
+        "plan": str(notes.get("plan") or "").strip().lower(),
         "current_period_end": sub.get("current_end"),
         "cancel_at_period_end": bool(sub.get("ended_at") and event_type != "subscription.canceled"),
     }
@@ -263,7 +348,7 @@ def _normalize_lemonsqueezy(payload):
         "user_email": email,
         "customer_id": str(attrs.get("customer_id") or "")[:120],
         "subscription_id": sub_id[:120],
-        "plan": str(custom.get("plan") or "pro").strip().lower(),
+        "plan": str(custom.get("plan") or "").strip().lower(),
         "current_period_end": attrs.get("renews_at") or attrs.get("ends_at"),
         "cancel_at_period_end": bool(attrs.get("cancelled")),
     }
@@ -296,7 +381,7 @@ def _normalize_paddle(payload):
         "user_email": email,
         "customer_id": str(data.get("customer_id") or "")[:120],
         "subscription_id": str(data.get("id") or "")[:120],
-        "plan": str(custom.get("plan") or "pro").strip().lower(),
+        "plan": str(custom.get("plan") or "").strip().lower(),
         "current_period_end": period.get("ends_at") or scheduled.get("effective_at"),
         "cancel_at_period_end": scheduled.get("action") == "cancel",
     }
@@ -319,21 +404,23 @@ def normalize_webhook_payload(provider, payload, request):
         "user_email": str(payload.get("user_email") or "").strip().lower(),
         "customer_id": str(payload.get("customer_id") or "")[:120],
         "subscription_id": str(payload.get("subscription_id") or "")[:120],
-        "plan": str(payload.get("plan") or "pro").strip().lower(),
+        "plan": str(payload.get("plan") or "").strip().lower(),
         "current_period_end": payload.get("current_period_end"),
         "cancel_at_period_end": bool(payload.get("cancel_at_period_end")),
     }
 
 
 def billing_summary(user):
+    eligibility = checkout_eligibility(user)
     plan_key = plan_for(user)
-    sub = Subscription.objects.filter(user=user).first()
+    sub = eligibility["subscription"]
     group_preview = user.groups.filter(name=PRO_GROUP).exists() and not (subscription_active(sub) and sub.plan == "pro")
     status = sub.status if sub else "free"
     if status == "active" and not subscription_active(sub):
         status = "expired"
     checkout = checkout_url()
     latest_checkout = CheckoutSession.objects.filter(user=user).order_by("-created_at", "-pk").first()
+    pending_checkout = eligibility["pendingSession"]
     return {
         "planKey": plan_key,
         "plan": PLANS[plan_key],
@@ -345,9 +432,32 @@ def billing_summary(user):
         "hasExternalSubscription": has_external_subscription(sub),
         "liveBillingEnabled": bool(checkout),
         "checkoutUrl": checkout,
+        "checkoutState": eligibility["state"],
+        "canStartCheckout": eligibility["canStart"],
+        "pendingCheckout": pending_checkout,
         "portalUrl": _safe_https_url(settings.BILLING_PORTAL_URL) if settings.BILLING_PROVIDER != "preview" else "",
         "latestCheckout": latest_checkout,
     }
+
+
+def _record_unmatched(event, reason):
+    """Record a minimal non-PII reconciliation entry and deduplicate replays."""
+    _, created = BillingEvent.objects.get_or_create(
+        event_id=event["event_id"], defaults={"provider": event["provider"], "event_type": event["event_type"]}
+    )
+    if not created:
+        return JsonResponse({"ok": True, "duplicate": True})
+    UnmatchedBillingEvent.objects.get_or_create(
+        event_id=event["event_id"],
+        defaults={
+            "provider": event["provider"],
+            "event_type": event["event_type"],
+            "subscription_id": str(event.get("subscription_id") or "")[:120],
+            "account_ref": str(event.get("account_ref") or "")[:64],
+            "reason": reason[:60],
+        },
+    )
+    return JsonResponse({"ok": True, "ignored": reason})
 
 
 @csrf_exempt
@@ -430,58 +540,62 @@ def apply_event(event, event_time):
     key = event["subscription_id"]
     account_ref = str(event.get("account_ref") or "").strip()
     email = event["user_email"]
-    # Renewals may omit checkout metadata. Prefer the already linked subscription.
-    linked = Subscription.objects.filter(provider=provider, subscription_id=key).first() if key else None
+    now = timezone.now()
+
+    # Renewals omit checkout metadata and match via the established (provider, subscription_id).
+    linked_hint = Subscription.objects.filter(provider=provider, subscription_id=key).values("user_id").first() if key else None
+    session_hint = CheckoutSession.objects.filter(reference=account_ref).values("user_id").first() if account_ref else None
+
+    if linked_hint and session_hint and session_hint["user_id"] != linked_hint["user_id"]:
+        res = _record_unmatched(event, "account_mismatch")
+        if not json.loads(res.content).get("duplicate"):
+            CheckoutSession.objects.filter(reference=account_ref).update(
+                status="failed", note="Subscription already linked to another account.", updated_at=now
+            )
+        return res
+
+    target_user_id = (linked_hint or session_hint or {}).get("user_id")
+    if not target_user_id:
+        # Never assign a first purchase using email alone.
+        reason = "unknown_checkout_ref" if account_ref else "missing_checkout_ref"
+        return _record_unmatched(event, reason)
+
+    # Lock User row first so account deletion, checkout creation, and webhooks share one lock order.
+    user = get_user_model().objects.select_for_update().filter(pk=target_user_id).first()
+    if not user:
+        return _record_unmatched(event, "unknown_checkout_ref" if account_ref else "missing_checkout_ref")
+
+    linked = Subscription.objects.select_for_update().filter(provider=provider, subscription_id=key).first() if key else None
     checkout_session = (
-        CheckoutSession.objects.select_for_update().filter(reference=account_ref).first()
+        CheckoutSession.objects.select_for_update().filter(reference=account_ref, user=user).first()
         if account_ref else None
     )
 
-    if account_ref and not checkout_session and not linked:
-        _, created = BillingEvent.objects.get_or_create(
-            event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
-        )
-        if not created:
-            return JsonResponse({"ok": True, "duplicate": True})
-        return JsonResponse({"ok": True, "ignored": "unknown_checkout_ref"})
-
-    if linked and checkout_session and checkout_session.user_id != linked.user_id:
-        _, created = BillingEvent.objects.get_or_create(
-            event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
-        )
-        if not created:
-            return JsonResponse({"ok": True, "duplicate": True})
-        checkout_session.status = "failed"
-        checkout_session.note = "Subscription already linked to another account."
-        checkout_session.save(update_fields=["status", "note", "updated_at"])
-        return JsonResponse({"ok": True, "ignored": "account_mismatch"})
-
-    if checkout_session and checkout_session.provider not in ("", "preview") and checkout_session.provider != provider:
-        _, created = BillingEvent.objects.get_or_create(
-            event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
-        )
-        if not created:
-            return JsonResponse({"ok": True, "duplicate": True})
-        return JsonResponse({"ok": True, "ignored": "provider_mismatch"})
-
-    if not linked and not checkout_session and not email:
-        return JsonResponse({"detail": "Missing subscriber."}, status=400)
-
-    users = get_user_model().objects.select_for_update()
-    if linked:
-        user = users.filter(pk=linked.user_id).first()
-    elif checkout_session:
-        user = users.filter(pk=checkout_session.user_id).first()
-    else:
-        user = users.filter(username=email).first()
-    if not user:
-        return JsonResponse({"ok": True, "ignored": "unknown_user"})
+    if checkout_session:
+        if checkout_session.provider not in ("", "preview") and checkout_session.provider != provider:
+            return _record_unmatched(event, "provider_mismatch")
+        if checkout_session.subscription_id and key and checkout_session.subscription_id != key:
+            return _record_unmatched(event, "conflicting_checkout_ref")
+        if event["plan"] and event["plan"] != checkout_session.plan:
+            return _record_unmatched(event, "plan_mismatch")
+        if not linked:
+            if checkout_session.status == "pending" and checkout_session.expires_at and checkout_session.expires_at <= now:
+                checkout_session.status = "expired"
+                checkout_session.note = "Checkout expired before confirmation."
+                checkout_session.save(update_fields=["status", "note", "updated_at"])
+            if checkout_session.status == "expired":
+                return _record_unmatched(event, "expired_checkout_ref")
+            if checkout_session.status == "canceled":
+                return _record_unmatched(event, "canceled_checkout_ref")
 
     _, created = BillingEvent.objects.get_or_create(
         event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
     )
     if not created:
         return JsonResponse({"ok": True, "duplicate": True})
+
+    if checkout_session and checkout_session.last_event_at and (not event_time or event_time < checkout_session.last_event_at):
+        return JsonResponse({"ok": True, "ignored": "stale"})
 
     email_mismatch = bool(
         checkout_session and email and email != (user.email or user.username).strip().lower()
@@ -506,7 +620,30 @@ def apply_event(event, event_time):
                 not event_time and event["event_type"] == "subscription.updated"):
             return JsonResponse({"ok": True, "ignored": "stale"})
 
-    plan = event["plan"] if event["plan"] in ("free", "pro") else "free"
+    # Keep abandoning/failing a new unactivated checkout distinct from canceling a paid subscription.
+    active_previous = bool(previous and previous.status == "active" and subscription_active(previous))
+    if checkout_session and not linked and not active_previous and checkout_session.status == "pending" and status in ("canceled", "past_due"):
+        if email:
+            checkout_session.checkout_email = email[:254]
+        if key:
+            checkout_session.subscription_id = key[:120]
+        if event_time:
+            checkout_session.last_event_at = event_time
+        checkout_session.status = "canceled" if status == "canceled" else "failed"
+        checkout_session.note = (
+            "Checkout was canceled before activation."
+            if status == "canceled" else "Payment failed before activation."
+        )
+        checkout_session.save(update_fields=["checkout_email", "subscription_id", "last_event_at", "note", "status", "updated_at"])
+        return JsonResponse({"ok": True, "event_type": event["event_type"], "checkoutStatus": checkout_session.status})
+
+    if checkout_session:
+        plan = checkout_session.plan if checkout_session.plan in ("free", "pro") else "free"
+    elif event["plan"] in ("free", "pro"):
+        plan = event["plan"]
+    else:
+        plan = previous.plan if previous and previous.plan in ("free", "pro") else "free"
+
     Subscription.objects.update_or_create(
         user=user,
         defaults={
@@ -526,6 +663,8 @@ def apply_event(event, event_time):
             checkout_session.checkout_email = email[:254]
         if key:
             checkout_session.subscription_id = key[:120]
+        if event_time:
+            checkout_session.last_event_at = event_time
         if email_mismatch:
             checkout_session.note = "Checkout email differed from account email; matched by server account reference."
         if status == "active":
@@ -534,7 +673,7 @@ def apply_event(event, event_time):
             checkout_session.status = "pending"
         elif status in ("past_due", "canceled") and checkout_session.status == "pending":
             checkout_session.status = "failed"
-        checkout_session.save(update_fields=["checkout_email", "subscription_id", "note", "status", "updated_at"])
+        checkout_session.save(update_fields=["checkout_email", "subscription_id", "last_event_at", "note", "status", "updated_at"])
 
     response = {"ok": True, "event_type": event["event_type"]}
     if email_mismatch:

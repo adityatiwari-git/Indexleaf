@@ -108,7 +108,7 @@ Look at `createExampleReview()` in `app/js/review-model.js` and `computeFlow()`:
 | --- | --- | --- |
 | Registration, login, verification, password reset | `/register/`, `/login/`, `/verify-email/`, `/password-reset/` | `backend/accounts.py`, `UserVerification` (`0004_email_verification.py`) |
 | Account settings, full ZIP export/restore, deletion | `/account/`, `/account/export/`, `/account/restore/`, `/account/delete/` | `backend/pages.py`, `backend/backups.py`, `backend/cleanup.py`, `PendingDocumentDeletion` (`0006_reliable_storage_and_billing.py`) |
-| Checkout binding & billing status | `POST /account/billing/checkout/`, `GET /account/billing/status/` | `backend/billing.py`, `backend/pages.py`, `CheckoutSession` (`0007_checkout_sessions.py`) |
+| Checkout binding, cancel & billing status | `POST /account/billing/checkout/`, `POST /account/billing/cancel/`, `GET /account/billing/status/` | `backend/billing.py`, `backend/pages.py`, `CheckoutSession` + `UnmatchedBillingEvent` (`0007`, `0008_checkout_hardening.py`) |
 | Signed webhooks (Razorpay, Lemon Squeezy, Paddle) | `POST /api/billing/webhook/` | `backend/billing.py` (`_check_paddle_signature` with 5s default `ts` window, `last_event_at` reconciliation, `BillingEvent` idempotency) |
 | Deployment profile & env vars | `DJANGO_SETTINGS_MODULE=backend.hosted` | `backend/hosted.py`, `deploy/README.md` (`INDEXLEAF_PUBLIC_SIGNUP`, `INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE`, SMTP, S3/R2) |
 

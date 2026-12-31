@@ -97,8 +97,10 @@ class CheckoutSession(models.Model):
     STATUS_CHOICES = [
         ("pending", "Pending"),
         ("confirmed", "Confirmed"),
-        ("failed", "Failed"),
         ("mismatched", "Email mismatch"),
+        ("canceled", "Canceled"),
+        ("expired", "Expired"),
+        ("failed", "Failed"),
     ]
     reference = models.CharField(max_length=64, unique=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="checkout_sessions", on_delete=models.CASCADE)
@@ -108,5 +110,27 @@ class CheckoutSession(models.Model):
     checkout_email = models.CharField(max_length=254, blank=True)
     subscription_id = models.CharField(max_length=120, blank=True)
     note = models.CharField(max_length=240, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    last_event_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(status="pending"),
+                name="one_pending_checkout_per_user",
+            )
+        ]
+
+
+class UnmatchedBillingEvent(models.Model):
+    """Minimal reconciliation record when a payment cannot be safely matched to one account."""
+    provider = models.CharField(max_length=40)
+    event_id = models.CharField(max_length=120, unique=True)
+    event_type = models.CharField(max_length=80)
+    subscription_id = models.CharField(max_length=120, blank=True)
+    account_ref = models.CharField(max_length=64, blank=True)
+    reason = models.CharField(max_length=60)
+    received_at = models.DateTimeField(auto_now_add=True)

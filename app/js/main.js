@@ -391,10 +391,14 @@ async function act(action, id) {
     case "folder": return go("folder", folders(state)[Number(id)])
     case "guide": return modal.guide(state)
     case "reload-library": return location.reload()
-    case "dismiss-verify":
-      try { sessionStorage.setItem("indexleaf-verify-dismissed", "1") } catch {}
+    case "dismiss-verify": {
+      const key = verifyDismissKey(userId)
+      if (key) {
+        try { sessionStorage.setItem(key, "1") } catch {}
+      }
       syncVerifyNotice()
       return
+    }
     case "plans": return showPlans()
     case "copy-guest": return chooseGuestPapers()
     case "report": return downloadReport()

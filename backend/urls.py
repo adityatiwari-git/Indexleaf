@@ -71,6 +71,7 @@ urlpatterns = [
     path("privacy/", pages.privacy, name="privacy"),
     path("account/", pages.account_settings, name="account-settings"),
     path("account/billing/checkout/", pages.billing_checkout, name="billing-checkout"),
+    path("account/billing/cancel/", pages.billing_cancel, name="billing-cancel"),
     path("account/billing/status/", pages.billing_status, name="billing-status"),
     path("account/export/", pages.account_export, name="account-export"),
     path("account/restore/", pages.account_restore, name="account-restore"),

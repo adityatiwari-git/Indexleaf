@@ -470,7 +470,6 @@ def _record_unmatched(event, reason, *, checkout_session=None, mark_review=False
             event_type=event["event_type"],
             subscription_id=sub_id,
             account_ref=account_ref,
-            reason=reason[:60],
         ).exists()
     )
     if not existing_same:

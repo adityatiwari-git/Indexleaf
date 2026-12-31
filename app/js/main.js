@@ -9,12 +9,13 @@ import { readPdf } from "./pdf.js"
 import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
-import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
+import { capacityMessage, copyCandidates, copyForm, hasReports, planPanel, projectForm, projectList, shouldShowVerifyNotice, usage, verifyDismissKey } from "./plans.js"
 import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
 import { canLeaveReview, hasUnsavedReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const access = JSON.parse($("#library-access").textContent)
+const userId = document.body.dataset.userId || ""
 const signedIn = access.current !== "guest"
 const { openLibrary, read, save } = signedIn ? account : guest
 const state = { access, plan:access.plans[access.current], email:account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
@@ -26,17 +27,41 @@ const dialog = modal.dialog
 let exporting = [], moving = [], importing = false, toastTimer, searchTimer
 let guestChoices = []
 
-function notify(message) {
+function notify(message, isError = false) {
   clearTimeout(toastTimer)
-  $("#toast").textContent = message
-  toastTimer = setTimeout(() => $("#toast").textContent = "", 3700)
+  const toast = $("#toast")
+  toast.classList.toggle("is-error", !!isError)
+  toast.textContent = message
+  toastTimer = setTimeout(() => {
+    toast.textContent = ""
+    toast.classList.remove("is-error")
+  }, isError ? 5200 : 3700)
 }
 
 function showPlans(reason = "") {
   modal.show("Plans and usage", planPanel(state, reason), "plans-dialog")
 }
 
-function checkUpdates(changed, plan = access.current) {
+function verifyStorage() {
+  try { return sessionStorage } catch { return null }
+}
+
+function syncVerifyNotice(verified = access.emailVerified) {
+  const notice = $("#verify-notice")
+  if (!notice) return
+  if (typeof verified === "boolean") access.emailVerified = verified
+  const storage = verifyStorage()
+  // Clear legacy shared dismissal key without copying it to any account.
+  try { storage?.removeItem("indexleaf-verify-dismissed") } catch {}
+  notice.hidden = !(signedIn && shouldShowVerifyNotice({
+    userId,
+    emailVerified: access.emailVerified,
+    storage,
+  }))
+}
+
+function checkUpdates(changed, plan = access.current, emailVerified = access.emailVerified) {
+  syncVerifyNotice(emailVerified)
   if (!changed && plan === access.current) return
   const notice = $("#sync-notice")
   notice.querySelector("span").textContent = changed
@@ -51,7 +76,7 @@ function report(error) {
   console.error(error)
   const message = error.name === "QuotaExceededError"
     ? "Browser storage is full. Export a backup before removing any papers." : error.message
-  if (!dialog.open) return notify(message)
+  if (!dialog.open) return notify(message, true)
   dialog.querySelector(".warning")?.remove()
   const alert = document.createElement("p")
   alert.className = "warning"
@@ -329,7 +354,7 @@ async function openProject(id) {
 }
 
 async function downloadReport() {
-  if (access.current !== "pro") return showPlans("Pro reports include your notes, sources and the first match for your search in each paper.")
+  if (!hasReports(access)) return showPlans("Pro and Researcher plans include printable reports with your notes, sources and the first match for your search in each paper.")
   const report = await account.comparisonReport(state.compareIds, state.phrase)
   download("Indexleaf-comparison.html", report, "text/html")
 }
@@ -374,6 +399,15 @@ async function act(action, id) {
     case "folder": return go("folder", folders(state)[Number(id)])
     case "guide": return modal.guide(state)
     case "reload-library": return location.reload()
+    case "dismiss-verify": {
+      const key = verifyDismissKey(userId)
+      const storage = verifyStorage()
+      if (key && storage) {
+        try { storage.setItem(key, "1") } catch {}
+      }
+      syncVerifyNotice()
+      return
+    }
     case "plans": return showPlans()
     case "copy-guest": return chooseGuestPapers()
     case "report": return downloadReport()
@@ -623,6 +657,7 @@ try {
   Object.assign(state, await openLibrary(state.plan.papers))
   listen()
   render()
+  syncVerifyNotice()
 } catch (error) {
   $("#content").innerHTML = state.email
     ? '<h1>Library unavailable</h1><p>Check your connection and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'

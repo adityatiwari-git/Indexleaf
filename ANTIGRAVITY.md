@@ -102,11 +102,21 @@ Look at `createExampleReview()` in `app/js/review-model.js` and `computeFlow()`:
 - **Full-text excluded:** `2` (`Wrong outcome`: 1; `Insufficient detail or protocol only`: 1) → **4** included reports
 - **Distinct studies:** 2 of the 4 included reports share one `studyId` (the 2022 cohort and 2024 follow-up), so `studyKeys.size` is **`3` studies** representing **`4` reports**.
 
+## Account, backup, and billing map
+
+| Feature | Entry point | Key files & migrations |
+| --- | --- | --- |
+| Registration, login, verification, password reset | `/register/`, `/login/`, `/verify-email/`, `/password-reset/` | `backend/accounts.py`, `UserVerification` (`0004_email_verification.py`) |
+| Account settings, full ZIP export/restore, deletion | `/account/`, `/account/export/`, `/account/restore/`, `/account/delete/` | `backend/pages.py`, `backend/backups.py`, `backend/cleanup.py`, `PendingDocumentDeletion` (`0006_reliable_storage_and_billing.py`) |
+| Checkout binding, cancel & billing status | `POST /account/billing/checkout/`, `POST /account/billing/cancel/`, `GET /account/billing/status/` | `backend/billing.py`, `backend/pages.py`, `CheckoutSession` + `UnmatchedBillingEvent` (`0007`, `0008_checkout_hardening.py`) |
+| Signed webhooks (Razorpay, Lemon Squeezy, Paddle) | `POST /api/billing/webhook/` | `backend/billing.py` (`_check_paddle_signature` with 5s default `ts` window, `last_event_at` reconciliation, `BillingEvent` idempotency) |
+| Deployment profile & env vars | `DJANGO_SETTINGS_MODULE=backend.hosted` | `backend/hosted.py`, `deploy/README.md` (`INDEXLEAF_PUBLIC_SIGNUP`, `INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE`, SMTP, S3/R2) |
+
 ## First three functions worth studying next
 
 1. `computeFlow` in `app/js/review-model.js` (and its Python mirror `compute_flow` in `backend/reviews.py`).
 2. `decideTitleAbstract` and `undoLastDecision` in `app/js/review-model.js` (how invalidation keeps totals honest without deleting notes).
-3. `review_detail` in `backend/reviews.py` (how `revision` prevents one tab from silently overwriting another).
+3. `apply_event` and `_check_paddle_signature` in `backend/billing.py` (how server-bound checkout references and timestamped signatures protect subscriptions).
 
 ## If you want to rebuild it yourself in an empty folder
 

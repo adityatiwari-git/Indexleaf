@@ -69,7 +69,8 @@ def read_member(archive, path, maximum):
 
 def read_manifest(archive, plan):
     members = archive.namelist()
-    if len(members) > PLANS["pro"]["papers"] + MAX_REVIEWS + 2:
+    max_papers = max(item["papers"] for item in PLANS.values())
+    if len(members) > max_papers + MAX_REVIEWS + 2:
         raise BackupError("Too many files in this backup.")
     data = json.loads(read_member(archive, "library.json", MAX_LIBRARY))
     if data.get("accountFormat") != FORMAT or data.get("format") != "Indexleaf-1":

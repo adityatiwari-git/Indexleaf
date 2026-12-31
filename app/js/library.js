@@ -74,7 +74,7 @@ function accountLinks(email) {
     <a href="/login/">Log in</a>
     <a class="register" href="/register/">Register</a></div>`
   return `<div class="account-links">
-    <button class="user-email cut" data-do="plans" title="${esc(email)} · Plans and usage">${esc(email)}</button>
+    <a class="user-email cut" href="/account/" title="${esc(email)} · Account settings">${esc(email)}</a>
     <button type="submit" form="logout-form">Log out</button></div>`
 }
 

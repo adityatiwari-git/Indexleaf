@@ -3,29 +3,15 @@
 {% block content %}
 <section class="site-hero">
   <span class="site-badge{% if not live_billing %} draft{% endif %}">{% if live_billing %}Subscriptions open{% else %}Billing preview — not charging yet{% endif %}</span>
-  <h1>Simple plans for individual researchers</h1>
-  <p>Start free with full comparison, note-taking, and systematic review exports. Upgrade later only if you need larger libraries and consolidated printable reports.</p>
+  <h1>Simple 30-day plans for every researcher</h1>
+  <p>Start free with full side-by-side comparison, note-taking, online search, and systematic review exports. Upgrade only when your library grows or you need printable consolidated reports.</p>
 </section>
 
-<section class="site-grid" aria-label="Plans">
+<section class="site-grid-4" aria-label="Plans">
   <article class="site-card">
-    <h2>{{ plans.guest.name }}</h2>
-    <p class="site-price">Free</p>
-    <p>Try Indexleaf immediately in your browser — no account needed.</p>
-    <ul class="site-list">
-      <li>Up to {{ plans.guest.papers }} personal papers</li>
-      <li>Compare {{ plans.guest.compare }} papers side by side</li>
-      <li>Fictional demo review workspace</li>
-      <li>Stored in this browser tab only</li>
-    </ul>
-    <a class="btn outline" href="/" style="margin-top:auto">Open guest library</a>
-  </article>
-
-  <article class="site-card featured">
-    <span class="site-badge">Most popular for students</span>
     <h2>{{ plans.free.name }}</h2>
-    <p class="site-price">Free</p>
-    <p>For coursework, literature surveys, and individual systematic reviews.</p>
+    <p class="site-price">₹0<small>Free forever</small></p>
+    <p>For coursework, reading lists, and individual systematic reviews.</p>
     <ul class="site-list">
       <li>Up to {{ plans.free.papers }} personal papers</li>
       <li>Compare {{ plans.free.compare }} papers side by side</li>
@@ -34,42 +20,139 @@
       <li>Full Reviews workspace &amp; CSV/JSON/SVG exports</li>
     </ul>
     {% if signed_in %}
-      <a class="btn primary" href="/account/" style="margin-top:auto">View your account</a>
+      <a class="btn outline" href="/account/" style="margin-top:auto">View your account</a>
     {% else %}
-      <a class="btn primary" href="/register/" style="margin-top:auto">Create free account</a>
+      <a class="btn outline" href="/register/" style="margin-top:auto">Create free account</a>
     {% endif %}
   </article>
 
   <article class="site-card">
+    <h2>{{ plans.starter.name }}</h2>
+    <p class="site-price">₹{{ plans.starter.priceInr }}<small>per 30 days · US${{ plans.starter.priceUsd }} elsewhere</small></p>
+    <p>For students and focused literature reviews needing extra room.</p>
+    <ul class="site-list">
+      <li>Up to {{ plans.starter.papers }} personal papers</li>
+      <li>Compare {{ plans.starter.compare }} papers side by side</li>
+      <li>Everything in Free</li>
+      <li>No printable reports</li>
+    </ul>
+    {% if signed_in and billing.planKey == "starter" and billing.checkoutState == "active" %}
+      {% if billing.portalUrl %}
+        <a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Manage subscription</a>
+      {% else %}
+        <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Current plan</a>
+      {% endif %}
+    {% elif signed_in and billing.checkoutState == "review" and billing.reviewCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}" style="margin-top:auto">Payment under review</a>
+    {% elif signed_in and billing.checkoutState == "pending" and billing.pendingCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}" style="margin-top:auto">View pending checkout</a>
+    {% elif signed_in and billing.checkoutState == "paused" or signed_in and billing.checkoutState == "past_due" %}
+      <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Manage subscription</a>
+    {% elif signed_in and billing.canStartCheckout and checkout_urls.starter %}
+      <form method="post" action="/account/billing/checkout/" style="margin-top:auto">
+        {% csrf_token %}
+        <input type="hidden" name="plan" value="starter">
+        <button class="btn primary" type="submit" style="width:100%">Upgrade to Starter</button>
+      </form>
+    {% elif checkout_urls.starter and not signed_in %}
+      <a class="btn primary" href="/login/?next=/pricing/" style="margin-top:auto">Sign in to upgrade</a>
+    {% elif signed_in %}
+      <a class="btn outline" href="/account/" style="margin-top:auto">{% if billing.checkoutState == "active" %}View current plan{% else %}Check plan status{% endif %}</a>
+    {% else %}
+      <a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>
+    {% endif %}
+  </article>
+
+  <article class="site-card featured">
+    <span class="site-badge">Most popular</span>
     <h2>{{ plans.pro.name }}</h2>
-    <p class="site-price">₹39<small style="display:inline;font-size:.95rem;color:var(--muted)"> / mo · US$3 elsewhere</small></p>
-    <p>{% if live_billing %}For thesis writers and active researchers managing larger libraries.{% else %}Planned launch price. Live checkout is not open yet.{% endif %}</p>
+    <p class="site-price">₹{{ plans.pro.priceInr }}<small>per 30 days · US${{ plans.pro.priceUsd }} elsewhere</small></p>
+    <p>For thesis writers and active researchers managing larger libraries.</p>
     <ul class="site-list">
       <li>Up to {{ plans.pro.papers }} personal papers</li>
       <li>Compare {{ plans.pro.compare }} papers side by side</li>
-      <li>Everything in Free</li>
-      <li>Consolidated printable comparison &amp; review reports (HTML/PDF print)</li>
+      <li>Everything in Starter</li>
+      <li>Printable comparison &amp; PRISMA review reports</li>
     </ul>
-    {% if live_billing and checkout_url %}
-      <a class="btn primary" href="{{ checkout_url }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Upgrade to Pro</a>
+    {% if signed_in and billing.planKey == "pro" and billing.checkoutState == "active" %}
+      {% if billing.portalUrl %}
+        <a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Manage subscription</a>
+      {% else %}
+        <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Current plan</a>
+      {% endif %}
+    {% elif signed_in and billing.checkoutState == "review" and billing.reviewCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}" style="margin-top:auto">Payment under review</a>
+    {% elif signed_in and billing.checkoutState == "pending" and billing.pendingCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}" style="margin-top:auto">View pending checkout</a>
+    {% elif signed_in and billing.checkoutState == "paused" or signed_in and billing.checkoutState == "past_due" %}
+      <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Manage subscription</a>
+    {% elif signed_in and billing.canStartCheckout and checkout_urls.pro %}
+      <form method="post" action="/account/billing/checkout/" style="margin-top:auto">
+        {% csrf_token %}
+        <input type="hidden" name="plan" value="pro">
+        <button class="btn primary" type="submit" style="width:100%">Upgrade to Pro</button>
+      </form>
+    {% elif checkout_urls.pro and not signed_in %}
+      <a class="btn primary" href="/login/?next=/pricing/" style="margin-top:auto">Sign in to upgrade</a>
     {% elif signed_in %}
-      <a class="btn outline" href="/account/" style="margin-top:auto">Check plan status</a>
+      <a class="btn outline" href="/account/" style="margin-top:auto">{% if billing.checkoutState == "active" %}View current plan{% else %}Check plan status{% endif %}</a>
+    {% else %}
+      <a class="btn primary" href="/register/" style="margin-top:auto">Join free first</a>
+    {% endif %}
+  </article>
+
+  <article class="site-card">
+    <h2>{{ plans.researcher.name }}</h2>
+    <p class="site-price">₹{{ plans.researcher.priceInr }}<small>per 30 days · US${{ plans.researcher.priceUsd }} elsewhere</small></p>
+    <p>For large systematic reviews and multi-year research archives.</p>
+    <ul class="site-list">
+      <li>Up to {{ plans.researcher.papers }} personal papers</li>
+      <li>Compare {{ plans.researcher.compare }} papers side by side</li>
+      <li>Everything in Pro</li>
+      <li>Large printable comparison &amp; PRISMA reports</li>
+    </ul>
+    {% if signed_in and billing.planKey == "researcher" and billing.checkoutState == "active" %}
+      {% if billing.portalUrl %}
+        <a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Manage subscription</a>
+      {% else %}
+        <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Current plan</a>
+      {% endif %}
+    {% elif signed_in and billing.checkoutState == "review" and billing.reviewCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}" style="margin-top:auto">Payment under review</a>
+    {% elif signed_in and billing.checkoutState == "pending" and billing.pendingCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}" style="margin-top:auto">View pending checkout</a>
+    {% elif signed_in and billing.checkoutState == "paused" or signed_in and billing.checkoutState == "past_due" %}
+      <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Manage subscription</a>
+    {% elif signed_in and billing.canStartCheckout and checkout_urls.researcher %}
+      <form method="post" action="/account/billing/checkout/" style="margin-top:auto">
+        {% csrf_token %}
+        <input type="hidden" name="plan" value="researcher">
+        <button class="btn primary" type="submit" style="width:100%">Upgrade to Researcher</button>
+      </form>
+    {% elif checkout_urls.researcher and not signed_in %}
+      <a class="btn primary" href="/login/?next=/pricing/" style="margin-top:auto">Sign in to upgrade</a>
+    {% elif signed_in %}
+      <a class="btn outline" href="/account/" style="margin-top:auto">{% if billing.checkoutState == "active" %}View current plan{% else %}Check plan status{% endif %}</a>
     {% else %}
       <a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>
     {% endif %}
   </article>
 </section>
 
+<p class="site-note" style="margin:-6px 0 22px"><strong>Want to try it first?</strong> <a href="/">Open the guest library</a> with no account required ({{ plans.guest.papers }} personal papers, compare {{ plans.guest.compare }}, stored in your browser only).</p>
+
 <div class="site-table-wrap">
   <table class="site-table">
-    <thead><tr><th>Feature</th><th>Guest</th><th>Free</th><th>Pro</th></tr></thead>
+    <thead><tr><th>Feature</th><th>Guest</th><th>Free</th><th>Starter</th><th>Pro</th><th>Researcher</th></tr></thead>
     <tbody>
-      <tr><td>Personal papers (Trash counts)</td><td>{{ plans.guest.papers }}</td><td>{{ plans.free.papers }}</td><td>{{ plans.pro.papers }}</td></tr>
-      <tr><td>Compare side by side</td><td>{{ plans.guest.compare }}</td><td>{{ plans.free.compare }}</td><td>{{ plans.pro.compare }}</td></tr>
-      <tr><td>Online search &amp; saved projects</td><td>—</td><td>Included</td><td>Included</td></tr>
-      <tr><td>Reviews workspace &amp; PRISMA 2020 SVG/CSV</td><td>Preview</td><td>Included</td><td>Included</td></tr>
-      <tr><td>Consolidated printable reports</td><td>—</td><td>—</td><td>Included</td></tr>
+      <tr><td>Price (30 days)</td><td>Free</td><td>₹0</td><td>₹{{ plans.starter.priceInr }} (US${{ plans.starter.priceUsd }})</td><td>₹{{ plans.pro.priceInr }} (US${{ plans.pro.priceUsd }})</td><td>₹{{ plans.researcher.priceInr }} (US${{ plans.researcher.priceUsd }})</td></tr>
+      <tr><td>Personal papers (Trash counts)</td><td>{{ plans.guest.papers }}</td><td>{{ plans.free.papers }}</td><td>{{ plans.starter.papers }}</td><td>{{ plans.pro.papers }}</td><td>{{ plans.researcher.papers }}</td></tr>
+      <tr><td>Compare side by side</td><td>{{ plans.guest.compare }}</td><td>{{ plans.free.compare }}</td><td>{{ plans.starter.compare }}</td><td>{{ plans.pro.compare }}</td><td>{{ plans.researcher.compare }}</td></tr>
+      <tr><td>Online search &amp; saved projects</td><td>—</td><td>Included</td><td>Included</td><td>Included</td><td>Included</td></tr>
+      <tr><td>Reviews workspace &amp; PRISMA 2020 SVG/CSV</td><td>Preview</td><td>Included</td><td>Included</td><td>Included</td><td>Included</td></tr>
+      <tr><td>Consolidated printable reports</td><td>—</td><td>—</td><td>—</td><td>Included</td><td>Included</td></tr>
     </tbody>
   </table>
 </div>
+<p style="font-size:.88rem;color:var(--muted)">{% if live_billing %}Prices are billed per 30-day cycle.{% else %}Planned launch prices per 30-day cycle. Live checkout is disabled until payment provider setup and testing are complete.{% endif %}</p>
 {% endblock %}

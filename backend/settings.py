@@ -30,7 +30,14 @@ DEFAULT_FROM_EMAIL = "Indexleaf <noreply@indexleaf.local>"
 PASSWORD_RESET_TIMEOUT = 60 * 60
 BILLING_PROVIDER = "preview"
 BILLING_WEBHOOK_SECRET = ""
+PADDLE_WEBHOOK_TOLERANCE = 5
+CHECKOUT_SESSION_TTL_MINUTES = 30
 CHECKOUT_URL = ""
+CHECKOUT_URLS = {
+    "starter": "",
+    "pro": "",
+    "researcher": "",
+}
 BILLING_PORTAL_URL = ""
 CONTACT_EMAIL = ""
 SIGNUP_CODE = ""

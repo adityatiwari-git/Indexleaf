@@ -80,11 +80,18 @@
         <span></span>
         <button class="plan-link" data-do="reload-library">Reload library</button>
       </div>
+      <div id="verify-notice" role="status" hidden>
+        <span>Your email isn't verified yet. Verify it to protect password recovery.</span>
+        <span class="notice-actions">
+          <a class="plan-link" href="/verify-email/resend/">Resend link</a>
+          <button class="notice-dismiss" data-do="dismiss-verify" aria-label="Dismiss reminder">Dismiss</button>
+        </span>
+      </div>
       <div id="content" tabindex="-1"></div>
     </main>
   </div>
   <dialog aria-labelledby="modal-title"></dialog>
-  <div id="toast" role="status"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <noscript>Enable JavaScript to open your local library.</noscript>
 </body>
 

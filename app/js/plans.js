@@ -7,6 +7,29 @@ export function usage(state) {
   return {used, total, remaining:Math.max(0, total - used)}
 }
 
+export function verifyDismissKey(userId) {
+  const clean = String(userId ?? "").trim()
+  if (!clean) return null
+  return "indexleaf-verify-dismissed:" + clean
+}
+
+export function shouldShowVerifyNotice({ userId, emailVerified, storage } = {}) {
+  const key = verifyDismissKey(userId)
+  if (!key || emailVerified !== false) return false
+  try {
+    return storage?.getItem(key) !== "1"
+  } catch {
+    return true
+  }
+}
+
+export function hasReports(access) {
+  const current = access?.current
+  const plan = access?.plans?.[current]
+  if (typeof plan?.reports === "boolean") return plan.reports
+  return current === "pro" || current === "researcher"
+}
+
 export function planMeter(state) {
   const {used, total} = usage(state)
   return `<button class="plan-meter" data-do="plans" title="View plans and library usage">
@@ -25,31 +48,39 @@ export function capacityMessage(state, count) {
 export function planPanel(state, reason = "") {
   const {current, plans} = state.access
   const {used, total} = usage(state)
-  const names = ["guest","free","pro"]
+  const names = ["guest","free","starter","pro","researcher"].filter(n => plans[n])
+  const paid = names.filter(n => n !== "guest" && n !== "free")
   const row = (label, values) => `<tr><th scope="row">${label}</th>${values.map((value,i) =>
     `<td class="${current === names[i] ? "this-plan" : ""}">${value}</td>`).join("")}</tr>`
+  const priceLabel = n => {
+    const p = plans[n]
+    if (!p.priceInr) return "Free"
+    return `₹${p.priceInr}`
+  }
+  const summaryPrices = paid.map(n => `${plans[n].name} ₹${plans[n].priceInr} ($${plans[n].priceUsd})`).join(" · ")
   return `${reason ? `<p class="limit-message" role="status">${esc(reason)}</p>` : ""}
     <div class="plan-summary">
       <span>${esc(state.plan.name)} plan</span>
       <b>${used} of ${total} personal papers</b>
     </div>
-    <table class="plans">
+    <div class="plans-scroll"><table class="plans">
       <thead><tr><th scope="col">Library</th>${names.map(name =>
-        `<th scope="col" class="${current === name ? "this-plan" : ""}">${plans[name].name}</th>`).join("")}</tr></thead>
+        `<th scope="col" class="${current === name ? "this-plan" : ""}">${esc(plans[name].name)}</th>`).join("")}</tr></thead>
       <tbody>
+        ${row("Price / 30 days", names.map(priceLabel))}
         ${row("Personal papers", names.map(n => plans[n].papers))}
         ${row("Compare at once", names.map(n => plans[n].compare))}
-        ${row("Notes & collections", ["This tab", "Saved", "Saved"])}
-        ${row("Online search", ["—", "Yes", "Yes"])}
-        ${row("Saved projects", ["—", "Yes", "Yes"])}
-        ${row("Comparison reports", ["—", "—", "Yes"])}
+        ${row("Notes & collections", names.map(n => n === "guest" ? "This tab" : "Saved"))}
+        ${row("Online search", names.map(n => n === "guest" ? "—" : "Yes"))}
+        ${row("Saved projects", names.map(n => n === "guest" ? "—" : "Yes"))}
+        ${row("Printable reports", names.map(n => (typeof plans[n].reports === "boolean" ? plans[n].reports : (n === "pro" || n === "researcher")) ? "Yes" : "—"))}
       </tbody>
-    </table>
+    </table></div>
     <small>Samples are free. Papers in Trash count until you delete them permanently.</small>
     <div class="pro-preview">
-      <b>Pro · Preview</b>
-      <span>Planned monthly price · ₹39 in India / US$3 elsewhere</span>
-      <small>${current === "pro" ? "Preview access is active. No billing." : "Subscriptions are not open yet."}</small>
+      <b>30-day plans · Preview</b>
+      <span>${esc(summaryPrices)} per 30 days</span>
+      <small>${paid.includes(current) ? "Preview access is active. No billing." : "Live subscriptions are not open yet."}</small>
     </div>
     ${state.email
       ? (used < total ? button("copy-guest","Copy guest papers","Files","outline") : button("close","Back to library","","outline"))

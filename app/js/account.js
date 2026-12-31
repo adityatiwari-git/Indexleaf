@@ -27,7 +27,7 @@ export function watchSession(onChange) {
       if (!response.ok) return
       const info = await response.json()
       if (String(info.id ?? "") !== id) return location.reload()
-      if (id) onChange(info.revision > revision, info.plan)
+      if (id) onChange(info.revision > revision, info.plan, info.emailVerified)
     } catch {
       // A failed check leaves the current view untouched.
     } finally {

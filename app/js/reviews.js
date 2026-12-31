@@ -5,6 +5,7 @@ import {
   computeFlow, partialSearch, findReviewDuplicates, prismaFlowSvg, prismaFlowText, reviewAnalytics,
   screeningQueue
 } from "./review-model.js"
+import { hasReports } from "./plans.js"
 
 const fmtTime = iso => {
   if (!iso) return "Not saved yet"
@@ -498,7 +499,7 @@ function evidenceTab(rv, state) {
 
 function reportTab(rv, flow, state) {
   const analytics = reviewAnalytics(rv)
-  const isPro = state.access?.current === "pro"
+  const isPro = hasReports(state.access)
   const barChart = (title, items) => {
     const max = Math.max(1, ...items.map(([, n]) => n))
     return `<section class="chart"><h2>${esc(title)}</h2>${items.length

@@ -5,7 +5,8 @@
 .account-links a:hover,.account-links button:hover {text-decoration:underline;text-underline-offset:4px}
 .account-links .register {border-radius:9px;padding:10px 14px;background:var(--mint)}
 .account-links .register:hover {background:#cce6dc;text-decoration:none}
-.user-email {font-size:.88rem;max-width:clamp(95px,12vw,210px);color:var(--text);font-weight:400}
+.account-links .user-email {font-size:.88rem;max-width:clamp(95px,12vw,210px);color:var(--text);font-weight:450}
+.account-links .user-email:hover,.account-links .user-email:focus-visible {color:var(--green)}
 @media (max-width:1070px) {
   .account-links {gap:12px;padding-left:12px}
   #topbar,.actions {gap:10px}

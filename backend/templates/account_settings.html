@@ -1,7 +1,7 @@
 {% extends "public_page.html" %}
 {% block title %}Account settings · Indexleaf{% endblock %}
 {% block content %}
-<div style="max-width:780px">
+<div class="account-wrap">
   <h1 style="margin-bottom:6px">Account settings</h1>
   <p style="margin-bottom:24px">Manage your profile, export your research data, or permanently close your account.</p>
 
@@ -24,37 +24,73 @@
     <h2>Plan &amp; subscription</h2>
     <p><strong>Current plan:</strong> {{ billing.plan.name }} ({{ paper_count }} of {{ billing.plan.papers }} personal papers · {{ review_count }} {{ review_count|pluralize:"review,reviews" }})</p>
     {% if billing.groupPreview %}
-      <p><span class="site-badge">Pro preview active</span> No billing is active for this preview account.</p>
-    {% elif billing.status == "active" %}
+      <p><span class="site-badge">{{ billing.plan.name }} preview active</span> No billing is active for this preview account.</p>
+    {% elif billing.checkoutState == "active" %}
       <p><span class="site-badge">Active subscription</span> Provider: {{ billing.provider }}{% if billing.currentPeriodEnd %} · {% if billing.cancelAtPeriodEnd %}Access ends{% else %}Renews{% endif %} {{ billing.currentPeriodEnd|date:"M j, Y" }}{% endif %}</p>
-      {% if billing.portalUrl %}<p style="margin-top:8px"><a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a></p>{% endif %}
-    {% elif billing.status == "pending" %}
-      <p>Awaiting activation. Free limits apply until your subscription starts.</p>
-    {% elif billing.status == "paused" %}
-      <p>Subscription paused. Free limits apply.</p>
-      {% if billing.portalUrl %}<a href="{{ billing.portalUrl }}">Manage subscription</a>{% endif %}
-    {% elif billing.status == "past_due" %}
-      <p><span class="site-badge warn">Payment past due</span> Update billing with your provider to keep Pro limits.</p>
-      {% if billing.portalUrl %}<p style="margin-top:8px"><a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a></p>{% endif %}
+      {% if billing.latestCheckout and billing.latestCheckout.status == "mismatched" %}
+        <p class="site-note">Matched to your account using your checkout reference. The payment email differed from {{ user.email }}.</p>
+      {% endif %}
+      {% if billing.reviewCheckout %}
+        <p class="site-note">Another checkout attempt (<strong>{{ billing.reviewCheckout.reference }}</strong>) is under review. <a href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}">View status</a></p>
+      {% endif %}
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.portalUrl %}<a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a>{% endif %}
+        <a href="/account/billing/status/">View billing status</a>
+      </div>
+    {% elif billing.checkoutState == "review" and billing.reviewCheckout %}
+      <p><span class="site-badge warn">Payment under review</span> A payment activation for <strong>{{ billing.reviewCheckout.reference }}</strong> needs manual review. Please do not pay again while review is open.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}">View review status</a>
+      </div>
+    {% elif billing.checkoutState == "pending" and billing.pendingCheckout %}
+      <p><span class="site-badge draft">Checkout pending</span> Waiting for payment confirmation. Free limits apply until your payment provider confirms activation.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}">View pending checkout</a>
+        <form method="post" action="/account/billing/cancel/" data-busy="Canceling…">
+          {% csrf_token %}
+          <input type="hidden" name="attempt" value="{{ billing.pendingCheckout.reference }}">
+          <button class="btn light" type="submit">Cancel pending checkout</button>
+        </form>
+      </div>
+    {% elif billing.checkoutState == "pending" %}
+      <p><span class="site-badge draft">Awaiting confirmation</span> Free limits apply until your payment provider confirms activation.</p>
+      <p><a href="/account/billing/status/">View billing status</a></p>
+    {% elif billing.checkoutState == "paused" %}
+      <p><span class="site-badge draft">Subscription paused</span> Free limits apply.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.portalUrl %}<a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a>{% endif %}
+        <a href="/account/billing/status/">View billing status</a>
+      </div>
+    {% elif billing.checkoutState == "past_due" %}
+      <p><span class="site-badge warn">Payment past due</span> Update billing with your provider to keep your paid plan limits.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.portalUrl %}<a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a>{% endif %}
+        <a href="/account/billing/status/">View billing status</a>
+      </div>
     {% else %}
-      <p>Free plan active. {% if not billing.liveBillingEnabled %}Live subscriptions are not open yet.{% endif %} <a href="/pricing/">Compare plans</a></p>
-      {% if billing.checkoutUrl %}<p style="margin-top:8px"><a class="btn primary" href="{{ billing.checkoutUrl }}" target="_blank" rel="noopener noreferrer">Upgrade to Pro</a></p>{% endif %}
+      <p>Free plan active. {% if not billing.liveBillingEnabled %}Live subscriptions are not open yet.{% endif %} <a href="/pricing/">Compare plans</a> · <a href="/account/billing/status/">Billing status</a></p>
+      {% if billing.canStartCheckout %}
+        <p style="font-size:.88rem">Checkout is linked to your Indexleaf account automatically, even if you pay with a different email.</p>
+        <div class="site-cta" style="margin-top:6px">
+          <a class="btn primary" href="/pricing/">Choose a plan</a>
+        </div>
+      {% endif %}
     {% endif %}
   </section>
 
   <section class="site-card" style="margin-bottom:18px">
     <h2>Back up your research</h2>
     <p>Keep your papers, original PDFs, notes, collections, comparisons and reviews in a private ZIP. Account credentials and billing are excluded.</p>
-    <form method="post" action="/account/export/" style="margin-top:8px">
+    <form method="post" action="/account/export/" data-busy="Preparing backup…" data-busy-reset="1" style="margin-top:8px">
       {% csrf_token %}
       <button class="btn outline" type="submit">Download account export (ZIP)</button>
     </form>
   </section>
 
-  <section class="site-card">
+  <section class="site-card" style="margin-bottom:18px">
     <h2>Restore backup</h2>
     <p>Use a full account ZIP in an empty account with enough paper slots. This replaces the built-in examples and settings. Import older JSON files through Library or Reviews.</p>
-    <form method="post" action="/account/restore/" enctype="multipart/form-data">
+    <form class="file-form" method="post" action="/account/restore/" enctype="multipart/form-data" data-busy="Restoring backup…">
       {% csrf_token %}
       <label for="restore-archive">Account ZIP</label>
       <input id="restore-archive" name="archive" type="file" accept=".zip" required>
@@ -65,7 +101,38 @@
   <section class="site-card danger-card">
     <h2 style="color:#a43226">Delete account</h2>
     <p>This permanently deletes your account, library records, notes, systematic reviews, and all attached PDFs. Check your backup first. This cannot be undone.</p>
-    <form method="post" action="/account/delete/" style="margin-top:10px;max-width:360px">
+    {% if billing.reviewCheckout %}
+      <div class="sub-delete-warning" role="alert">
+        <strong>Payment under review</strong>
+        <p>Checkout reference <strong>{{ billing.reviewCheckout.reference }}</strong> needs manual review before you delete your account.{% if contact_email %} Contact <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> for help.{% endif %}</p>
+        <div class="site-cta" style="margin-top:4px">
+          <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}">View review status</a>
+        </div>
+      </div>
+    {% elif billing.pendingCheckout %}
+      <div class="sub-delete-warning" role="alert">
+        <strong>Payment confirmation pending</strong>
+        <p>You have an unresolved checkout attempt. Deleting your account now could prevent matching an in-progress payment. Check its status or cancel the pending checkout before closing your account.</p>
+        <div class="site-cta" style="margin-top:4px">
+          <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}">Check billing status</a>
+          <form method="post" action="/account/billing/cancel/" data-busy="Canceling…">
+            {% csrf_token %}
+            <input type="hidden" name="attempt" value="{{ billing.pendingCheckout.reference }}">
+            <button class="btn light" type="submit">Cancel pending checkout</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+    {% if billing.hasExternalSubscription %}
+      <div class="sub-delete-warning" role="alert">
+        <strong>Active external subscription ({{ billing.provider }})</strong>
+        <p>Deleting your Indexleaf account does <strong>not</strong> automatically cancel your subscription with {{ billing.provider }}. You may continue to be billed until you cancel it directly with your payment provider.</p>
+        {% if billing.portalUrl %}
+          <p><a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a></p>
+        {% endif %}
+      </div>
+    {% endif %}
+    <form method="post" action="/account/delete/" data-busy="Deleting account…" style="margin-top:10px;max-width:440px;width:100%;min-width:0">
       {% csrf_token %}
       <div class="entry">
         <label for="delete-password">Confirm your current password</label>
@@ -73,8 +140,34 @@
           <input id="delete-password" name="password" type="password" autocomplete="current-password" required>
         </div>
       </div>
-      <button class="btn danger-btn" type="submit">Permanently delete my account</button>
+      {% if billing.hasExternalSubscription %}
+        <label class="confirm-check" for="confirm-subscription-cancel">
+          <input id="confirm-subscription-cancel" name="confirm_subscription_cancel" type="checkbox" value="yes" required>
+          <span>I understand that deleting my Indexleaf account does not cancel my external subscription.</span>
+        </label>
+      {% endif %}
+      <button class="btn danger-btn" type="submit"{% if billing.pendingCheckout or billing.reviewCheckout %} disabled{% endif %}>Permanently delete my account</button>
     </form>
   </section>
 </div>
+<script>
+  const busyButtons = [];
+  window.addEventListener("pageshow", () => {
+    for (const [btn, label] of busyButtons) { btn.disabled = false; btn.textContent = label; }
+    busyButtons.length = 0;
+  });
+  document.addEventListener("submit", event => {
+    const form = event.target;
+    const msg = form.dataset.busy;
+    const btn = form.querySelector("button[type='submit']");
+    if (!msg || !btn) return;
+    const label = btn.textContent;
+    busyButtons.push([btn, label]);
+    btn.disabled = true;
+    btn.textContent = msg;
+    if (form.dataset.busyReset) {
+      setTimeout(() => { btn.disabled = false; btn.textContent = label; }, 4000);
+    }
+  });
+</script>
 {% endblock %}

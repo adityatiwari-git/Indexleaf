@@ -1,7 +1,12 @@
 /* Library status and account options */
-#sync-notice:not([hidden]) {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
-  gap:8px 18px;padding:12px var(--pad);background:#edf5ef;border-bottom:1px solid var(--line);font-size:.93rem}
-#sync-notice button {flex:none}
+#sync-notice:not([hidden]),#verify-notice:not([hidden]) {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
+  gap:8px 18px;padding:11px var(--pad);border-bottom:1px solid var(--line);font-size:.9rem;animation:il-fade-in var(--t-view) var(--ease)}
+#sync-notice:not([hidden]) {background:#edf5ef;font-size:.93rem}
+#verify-notice:not([hidden]) {background:#fdf9f0;color:#5c441c}
+#sync-notice button,#verify-notice .notice-actions {flex:none}
+.notice-actions {display:inline-flex;align-items:center;gap:14px}
+.notice-dismiss {color:var(--muted);font-size:.85rem;font-weight:550;padding:2px 4px}
+.notice-dismiss:hover {color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .plan-meter {display:block;width:100%;margin:10px 0 0;padding:10px 9px;color:var(--green);border-radius:9px}
 .plan-meter:hover,.plan-meter:focus-visible {background:#e7f0eb}
 .plan-meter .between {gap:4px;font-size:.88rem}
@@ -16,10 +21,11 @@
 .plan-summary {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   margin-bottom:17px;font-size:.94rem}
 .plan-summary>span {color:var(--green);background:var(--mint);padding:5px 10px;border-radius:7px;font-weight:600}
-.plans-dialog {width:595px}
-.plans {width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;margin-bottom:12px;font-size:.92rem}
-.plans td,.plans th {text-align:center;vertical-align:middle;border-bottom:1px solid var(--line);padding:12px 5px}
-.plans th:first-child {text-align:left;width:39%;padding-left:0}
+.plans-dialog {width:min(94vw,690px)}
+.plans-scroll {overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:12px}
+.plans {width:100%;min-width:520px;border-spacing:0;border-collapse:collapse;table-layout:auto;font-size:.88rem}
+.plans td,.plans th {text-align:center;vertical-align:middle;border-bottom:1px solid var(--line);padding:10px 6px;white-space:nowrap}
+.plans th:first-child {text-align:left;padding-left:0;position:sticky;left:0;background:#fff;z-index:1}
 .plans tbody th {font-weight:400;color:var(--text)}
 .plans .this-plan {background:#eef7f2;color:var(--green);font-weight:600}
 .plans thead .this-plan {border-radius:8px 8px 0 0}

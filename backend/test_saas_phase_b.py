@@ -15,7 +15,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from .billing import compute_signature
-from .models import BillingEvent, Library, Paper, PendingDocumentDeletion, Review, Subscription
+from .models import BillingEvent, CheckoutSession, Library, Paper, PendingDocumentDeletion, Review, Subscription, UnmatchedBillingEvent
 from .plans import PLANS, plan_for
 from .tests import EMAIL, KEY, PASS, change, paper, pdf, register, token
 
@@ -26,8 +26,12 @@ class PublicPagesTests(TestCase):
         self.assertContains(c.get("/welcome/"), "Drop your research papers")
         pricing = c.get("/pricing/")
         self.assertContains(pricing, str(PLANS["free"]["papers"]))
+        self.assertContains(pricing, str(PLANS["starter"]["papers"]))
         self.assertContains(pricing, str(PLANS["pro"]["papers"]))
-        self.assertContains(pricing, "₹39")
+        self.assertContains(pricing, str(PLANS["researcher"]["papers"]))
+        self.assertContains(pricing, "₹19")
+        self.assertContains(pricing, "₹79")
+        self.assertContains(pricing, "₹149")
         self.assertContains(c.get("/terms/"), "Draft template")
         self.assertContains(c.get("/privacy/"), "Draft template")
 
@@ -205,11 +209,16 @@ class BillingWebhookTests(TestCase):
         self.assertEqual(self._signed_post({"event_id": "evt_1", "event_type": "subscription.activated", "user_email": EMAIL}, secret="wrong").status_code, 403)
         self.assertEqual(plan_for(self.user), "free")
 
-        # Valid activation upgrades user to Pro.
+        # Valid activation via server-created CheckoutSession upgrades user to Pro.
+        session = CheckoutSession.objects.create(
+            reference="ilc_phase_b_1", user=self.user, provider="paddle", plan="pro",
+            status="pending", expires_at=timezone.now() + timedelta(minutes=30),
+        )
         activate = {
             "event_id": "evt_activate_1",
             "event_type": "subscription.activated",
             "provider": "paddle",
+            "account_ref": session.reference,
             "user_email": EMAIL,
             "customer_id": "ctm_123",
             "subscription_id": "sub_123",
@@ -227,11 +236,12 @@ class BillingWebhookTests(TestCase):
         self.assertTrue(r2.json().get("duplicate"))
         self.assertEqual(BillingEvent.objects.count(), 1)
 
-        # Cancellation downgrades back to Free.
+        # Cancellation matches the linked subscription ID even without account_ref.
         cancel = {
             "event_id": "evt_cancel_1",
             "event_type": "subscription.canceled",
             "provider": "paddle",
+            "subscription_id": "sub_123",
             "user_email": EMAIL,
         }
         r3 = self._signed_post(cancel)
@@ -239,9 +249,10 @@ class BillingWebhookTests(TestCase):
         self.assertEqual(plan_for(self.user), "free")
         self.assertEqual(Subscription.objects.get(user=self.user).status, "canceled")
 
-        # Unknown user event is acknowledged safely without creating an account.
+        # First purchase without a checkout reference is recorded safely without creating or upgrading an account.
         unknown = {"event_id": "evt_unknown_1", "event_type": "subscription.activated", "user_email": "ghost@example.test"}
         r4 = self._signed_post(unknown)
         self.assertEqual(r4.status_code, 200)
-        self.assertEqual(r4.json().get("ignored"), "unknown_user")
+        self.assertEqual(r4.json().get("ignored"), "missing_checkout_ref")
+        self.assertTrue(UnmatchedBillingEvent.objects.filter(event_id="evt_unknown_1", reason="missing_checkout_ref").exists())
         self.assertFalse(get_user_model().objects.filter(username="ghost@example.test").exists())

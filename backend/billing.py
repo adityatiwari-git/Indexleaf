@@ -2,10 +2,13 @@
 import hashlib
 import hmac
 import json
-from datetime import datetime, timezone as dt_timezone
+import secrets
+from datetime import datetime, timedelta, timezone as dt_timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.utils import timezone
@@ -13,10 +16,15 @@ from django.http import JsonResponse
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
-from .models import BillingEvent, Subscription
-from .plans import PLANS, PRO_GROUP, plan_for, subscription_active
+from .models import BillingEvent, CheckoutSession, Subscription, UnmatchedBillingEvent
+from .plans import PAID_PLANS, PLAN_GROUPS, PLANS, has_reports, plan_for, subscription_active
 
 SIGNATURE_HEADER = "HTTP_X_INDEXLEAF_SIGNATURE"
+# Hosted redirect links may only carry account_ref when the provider documents URL -> webhook metadata round-trip.
+# Razorpay Payment Pages and Paddle static links require server-created checkout APIs and stay disabled here.
+HOSTED_CHECKOUT_METADATA_PARAMS = {
+    "lemonsqueezy": "checkout[custom][account_ref]",
+}
 VALID_EVENTS = {
     "subscription.activated",
     "subscription.pending",
@@ -36,11 +44,155 @@ def _safe_https_url(value):
     return clean
 
 
-def checkout_url():
-    if not settings.BILLING_WEBHOOK_SECRET or settings.BILLING_PROVIDER not in (
-            "razorpay", "lemonsqueezy", "paddle", "custom"):
+def _checkout_ttl():
+    minutes = int(getattr(settings, "CHECKOUT_SESSION_TTL_MINUTES", 30))
+    return timedelta(minutes=max(1, minutes))
+
+
+def checkout_url(plan="pro"):
+    provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
+    if not settings.BILLING_WEBHOOK_SECRET or provider not in HOSTED_CHECKOUT_METADATA_PARAMS:
         return ""
-    return _safe_https_url(settings.CHECKOUT_URL)
+    tier = str(plan or "pro").strip().lower()
+    if tier not in PAID_PLANS:
+        return ""
+    tier_urls = getattr(settings, "CHECKOUT_URLS", {}) or {}
+    candidate = tier_urls.get(tier) or (settings.CHECKOUT_URL if tier == "pro" else "")
+    return _safe_https_url(candidate)
+
+
+def checkout_urls():
+    return {tier: url for tier in PAID_PLANS if (url := checkout_url(tier))}
+
+
+def has_external_subscription(sub):
+    """Return True when an external subscription may still generate charges or require cancellation."""
+    if not sub or sub.provider in ("", "preview"):
+        return False
+    if sub.status in ("pending", "paused", "past_due"):
+        return True
+    if sub.status == "active":
+        if sub.cancel_at_period_end and not subscription_active(sub):
+            return False
+        return True
+    return False
+
+
+def expire_stale_checkouts(user=None, now=None):
+    """Safely expire overdue pending checkout sessions (including legacy null-expiry rows)."""
+    cutoff = now or timezone.now()
+    qs = CheckoutSession.objects.filter(status="pending").filter(
+        Q(expires_at__lte=cutoff) | Q(expires_at__isnull=True, created_at__lte=cutoff - _checkout_ttl())
+    )
+    if user is not None:
+        qs = qs.filter(user=user)
+    return qs.update(status="expired", note="Checkout expired before confirmation.", updated_at=cutoff)
+
+
+def build_checkout_url(base_url, reference, provider=None):
+    """Append the provider's documented metadata parameter for account_ref to a validated HTTPS URL."""
+    active_provider = str(provider if provider is not None else settings.BILLING_PROVIDER or "").strip().lower()
+    param = HOSTED_CHECKOUT_METADATA_PARAMS.get(active_provider)
+    safe = _safe_https_url(base_url)
+    if not safe or not param:
+        return ""
+    parts = urlsplit(safe)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in (param, "account_ref")]
+    query.append((param, reference))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def unresolved_checkout_session(user, now=None):
+    """Return the user's active pending CheckoutSession after expiring any overdue attempts."""
+    expire_stale_checkouts(user, now)
+    return CheckoutSession.objects.filter(user=user, status="pending").order_by("-created_at", "-pk").first()
+
+
+def review_checkout_session(user):
+    """Return any CheckoutSession awaiting operator reconciliation for user."""
+    return CheckoutSession.objects.filter(user=user, status="review").order_by("-updated_at", "-pk").first()
+
+
+def checkout_eligibility(user, now=None):
+    """Single source of truth for whether a user can start, resume, review, or manage a Pro subscription."""
+    cutoff = now or timezone.now()
+    expire_stale_checkouts(user, cutoff)
+    sub = Subscription.objects.filter(user=user).first()
+    review = review_checkout_session(user)
+    if sub and sub.provider not in ("", "preview"):
+        if sub.status == "active" and subscription_active(sub):
+            return {"state": "active", "canStart": False, "pendingSession": None, "reviewSession": review, "subscription": sub}
+        if sub.status in ("paused", "past_due", "pending"):
+            return {"state": sub.status, "canStart": False, "pendingSession": None, "reviewSession": review, "subscription": sub}
+    if review:
+        return {"state": "review", "canStart": False, "pendingSession": None, "reviewSession": review, "subscription": sub}
+    pending = CheckoutSession.objects.filter(user=user, status="pending").order_by("-created_at", "-pk").first()
+    if pending:
+        return {"state": "pending", "canStart": False, "pendingSession": pending, "reviewSession": None, "subscription": sub}
+    if not checkout_urls():
+        return {"state": "disabled", "canStart": False, "pendingSession": None, "reviewSession": None, "subscription": sub}
+    return {"state": "eligible", "canStart": True, "pendingSession": None, "reviewSession": None, "subscription": sub}
+
+
+def create_checkout_session(user, plan="pro"):
+    """Create a pending server-side CheckoutSession bound strictly to the authenticated user."""
+    state, session, target = start_or_resume_checkout(user, plan=plan)
+    if state != "created":
+        return None, ""
+    return session, target
+
+
+def start_or_resume_checkout(user, plan="pro"):
+    """Atomically create one payable CheckoutSession or return the blocking state."""
+    tier = str(plan or "pro").strip().lower()
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            # Lock User row first so concurrent checkout and deletion requests serialize cleanly.
+            get_user_model().objects.select_for_update().get(pk=user.pk)
+            eligibility = checkout_eligibility(user, now)
+            if eligibility["state"] == "pending":
+                return "pending", eligibility["pendingSession"], ""
+            if eligibility["state"] == "review":
+                return "review", eligibility["reviewSession"], ""
+            if eligibility["state"] != "eligible":
+                return eligibility["state"], None, ""
+            base = checkout_url(tier)
+            if tier not in PAID_PLANS or not base:
+                return "disabled", None, ""
+            provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
+            reference = f"ilc_{secrets.token_urlsafe(24)}"
+            session = CheckoutSession.objects.create(
+                reference=reference,
+                user=user,
+                provider=provider,
+                plan=tier,
+                status="pending",
+                expires_at=now + _checkout_ttl(),
+            )
+            return "created", session, build_checkout_url(base, reference, provider)
+    except IntegrityError:
+        pending = unresolved_checkout_session(user, now)
+        if pending:
+            return "pending", pending, ""
+        return "disabled", None, ""
+
+
+@transaction.atomic
+def cancel_pending_checkout(user, reference=""):
+    """Cancel only an unresolved pending checkout owned by user; never cancels a paid subscription."""
+    get_user_model().objects.select_for_update().get(pk=user.pk)
+    expire_stale_checkouts(user)
+    qs = CheckoutSession.objects.select_for_update().filter(user=user, status="pending")
+    if reference:
+        qs = qs.filter(reference=reference)
+    session = qs.order_by("-created_at", "-pk").first()
+    if not session:
+        return None
+    session.status = "canceled"
+    session.note = "Checkout canceled before completion."
+    session.save(update_fields=["status", "note", "updated_at"])
+    return session
 
 
 def compute_signature(secret, raw_body):
@@ -55,32 +207,71 @@ def verify_signature(raw_body, header_value, secret):
     return constant_time_compare(provided, expected)
 
 
-def verify_paddle_signature(raw_body, header_value, secret):
-    """Verify Paddle's timestamped HMAC-SHA256 header (`ts=...;h1=...`)."""
+def _check_paddle_signature(raw_body, header_value, secret, *, now=None, tolerance=None):
+    """Verify Paddle's `ts=...;h1=...` header, supporting rotated h1 values and timestamp freshness.
+
+    Per official Paddle SDK guidance, default timestamp tolerance is 5 seconds.
+    Paddle signs every delivery retry with a fresh `ts`; event ordering uses `occurred_at`.
+    """
     if not secret or not header_value:
-        return False
-    parts = {}
+        return False, 403, "Invalid webhook signature."
+
+    ts_values = []
+    signatures = []
     for item in str(header_value).split(";"):
-        if "=" in item:
-            k, v = item.split("=", 1)
-            parts[k.strip()] = v.strip()
-    ts = parts.get("ts", "")
-    h1 = parts.get("h1", "")
-    if not ts or not h1:
-        return False
+        token = item.strip()
+        if not token:
+            continue
+        if "=" not in token:
+            return False, 400, "Malformed webhook signature."
+        k, v = token.split("=", 1)
+        key = k.strip()
+        val = v.strip()
+        if key == "ts":
+            ts_values.append(val)
+        elif key == "h1":
+            if not val:
+                return False, 400, "Malformed webhook signature."
+            signatures.append(val)
+
+    if len(ts_values) != 1 or not signatures:
+        return False, 400, "Malformed webhook signature."
+    ts = ts_values[0]
+    if not ts.isascii() or not ts.isdigit():
+        return False, 400, "Malformed webhook signature."
+
     signed = ts.encode("utf-8") + b":" + raw_body
     expected = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
-    return constant_time_compare(h1, expected)
+    if not any(constant_time_compare(sig, expected) for sig in signatures):
+        return False, 403, "Invalid webhook signature."
+
+    event_ts = int(ts)
+    current_ts = int(timezone.now().timestamp()) if now is None else int(now)
+    window = int(getattr(settings, "PADDLE_WEBHOOK_TOLERANCE", 5)) if tolerance is None else int(tolerance)
+    if current_ts - event_ts > window:
+        return False, 403, "Webhook timestamp expired."
+    if event_ts - current_ts > window:
+        return False, 403, "Webhook timestamp is in the future."
+    return True, 200, ""
 
 
-def _verify_provider_signature(provider, request, raw_body, secret):
+def verify_paddle_signature(raw_body, header_value, secret, *, now=None, tolerance=None):
+    """Verify Paddle's timestamped HMAC-SHA256 header (`ts=...;h1=...`)."""
+    ok, _, _ = _check_paddle_signature(raw_body, header_value, secret, now=now, tolerance=tolerance)
+    return ok
+
+
+def _check_provider_signature(provider, request, raw_body, secret):
     if provider == "razorpay":
-        return verify_signature(raw_body, request.META.get("HTTP_X_RAZORPAY_SIGNATURE", ""), secret)
+        ok = verify_signature(raw_body, request.META.get("HTTP_X_RAZORPAY_SIGNATURE", ""), secret)
+        return (True, 200, "") if ok else (False, 403, "Invalid webhook signature.")
     if provider == "lemonsqueezy":
-        return verify_signature(raw_body, request.META.get("HTTP_X_SIGNATURE", ""), secret)
+        ok = verify_signature(raw_body, request.META.get("HTTP_X_SIGNATURE", ""), secret)
+        return (True, 200, "") if ok else (False, 403, "Invalid webhook signature.")
     if provider == "paddle":
-        return verify_paddle_signature(raw_body, request.META.get("HTTP_PADDLE_SIGNATURE", ""), secret)
-    return verify_signature(raw_body, request.META.get(SIGNATURE_HEADER, ""), secret)
+        return _check_paddle_signature(raw_body, request.META.get("HTTP_PADDLE_SIGNATURE", ""), secret)
+    ok = verify_signature(raw_body, request.META.get(SIGNATURE_HEADER, ""), secret)
+    return (True, 200, "") if ok else (False, 403, "Invalid webhook signature.")
 
 
 def _parse_iso(value):
@@ -93,6 +284,17 @@ def _parse_iso(value):
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_timezone.utc)
     except (ValueError, OverflowError, OSError):
         return None
+
+
+def _extract_account_ref(mapping):
+    if not isinstance(mapping, dict):
+        return ""
+    return str(
+        mapping.get("account_ref")
+        or mapping.get("checkout_ref")
+        or mapping.get("client_reference_id")
+        or ""
+    ).strip()[:64]
 
 
 def _normalize_razorpay(payload, request):
@@ -126,10 +328,11 @@ def _normalize_razorpay(payload, request):
         "raw_status": sub.get("status"),
         "event_id": event_id,
         "event_type": event_type,
+        "account_ref": _extract_account_ref(notes),
         "user_email": email,
         "customer_id": str(sub.get("customer_id") or "")[:120],
         "subscription_id": sub_id[:120],
-        "plan": str(notes.get("plan") or "pro").strip().lower(),
+        "plan": str(notes.get("plan") or "").strip().lower(),
         "current_period_end": sub.get("current_end"),
         "cancel_at_period_end": bool(sub.get("ended_at") and event_type != "subscription.canceled"),
     }
@@ -166,10 +369,11 @@ def _normalize_lemonsqueezy(payload):
         "grace_end": attrs.get("ends_at") if raw_event != "subscription_expired" else None,
         "event_id": event_id,
         "event_type": event_type,
+        "account_ref": _extract_account_ref(custom),
         "user_email": email,
         "customer_id": str(attrs.get("customer_id") or "")[:120],
         "subscription_id": sub_id[:120],
-        "plan": str(custom.get("plan") or "pro").strip().lower(),
+        "plan": str(custom.get("plan") or "").strip().lower(),
         "current_period_end": attrs.get("renews_at") or attrs.get("ends_at"),
         "cancel_at_period_end": bool(attrs.get("cancelled")),
     }
@@ -198,10 +402,11 @@ def _normalize_paddle(payload):
         "raw_status": data.get("status"),
         "event_id": str(payload.get("event_id") or "").strip()[:120],
         "event_type": event_type,
+        "account_ref": _extract_account_ref(custom),
         "user_email": email,
         "customer_id": str(data.get("customer_id") or "")[:120],
         "subscription_id": str(data.get("id") or "")[:120],
-        "plan": str(custom.get("plan") or "pro").strip().lower(),
+        "plan": str(custom.get("plan") or "").strip().lower(),
         "current_period_end": period.get("ends_at") or scheduled.get("effective_at"),
         "cancel_at_period_end": scheduled.get("action") == "cancel",
     }
@@ -220,23 +425,30 @@ def normalize_webhook_payload(provider, payload, request):
         "provider": str(payload.get("provider") or provider or "external").strip()[:40],
         "event_id": str(payload.get("event_id") or "").strip()[:120],
         "event_type": str(payload.get("event_type") or "").strip()[:80],
+        "account_ref": _extract_account_ref(payload),
         "user_email": str(payload.get("user_email") or "").strip().lower(),
         "customer_id": str(payload.get("customer_id") or "")[:120],
         "subscription_id": str(payload.get("subscription_id") or "")[:120],
-        "plan": str(payload.get("plan") or "pro").strip().lower(),
+        "plan": str(payload.get("plan") or "").strip().lower(),
         "current_period_end": payload.get("current_period_end"),
         "cancel_at_period_end": bool(payload.get("cancel_at_period_end")),
     }
 
 
 def billing_summary(user):
+    eligibility = checkout_eligibility(user)
     plan_key = plan_for(user)
-    sub = Subscription.objects.filter(user=user).first()
-    group_preview = user.groups.filter(name=PRO_GROUP).exists() and not (subscription_active(sub) and sub.plan == "pro")
+    sub = eligibility["subscription"]
+    group_preview = user.groups.filter(name__in=PLAN_GROUPS.values()).exists() and not (
+        subscription_active(sub) and sub.plan in PAID_PLANS
+    )
     status = sub.status if sub else "free"
     if status == "active" and not subscription_active(sub):
         status = "expired"
-    checkout = checkout_url()
+    urls = checkout_urls()
+    checkout = checkout_url("pro")
+    latest_checkout = CheckoutSession.objects.filter(user=user).order_by("-created_at", "-pk").first()
+    pending_checkout = eligibility["pendingSession"]
     return {
         "planKey": plan_key,
         "plan": PLANS[plan_key],
@@ -245,10 +457,122 @@ def billing_summary(user):
         "groupPreview": group_preview,
         "currentPeriodEnd": sub.current_period_end if sub else None,
         "cancelAtPeriodEnd": bool(sub and sub.cancel_at_period_end),
-        "liveBillingEnabled": bool(checkout),
+        "hasExternalSubscription": has_external_subscription(sub),
+        "liveBillingEnabled": bool(urls),
         "checkoutUrl": checkout,
+        "checkoutUrls": urls,
+        "paidPlans": PAID_PLANS,
+        "hasReports": has_reports(plan_key),
+        "checkoutState": eligibility["state"],
+        "canStartCheckout": eligibility["canStart"],
+        "pendingCheckout": pending_checkout,
+        "reviewCheckout": eligibility["reviewSession"],
         "portalUrl": _safe_https_url(settings.BILLING_PORTAL_URL) if settings.BILLING_PROVIDER != "preview" else "",
+        "latestCheckout": latest_checkout,
     }
+
+
+def _record_unmatched(event, reason, *, checkout_session=None, mark_review=False, event_time=None):
+    """Record a minimal non-PII reconciliation entry, deduplicate replays, and flag review when needed."""
+    _, created = BillingEvent.objects.get_or_create(
+        event_id=event["event_id"], defaults={"provider": event["provider"], "event_type": event["event_type"]}
+    )
+    if not created:
+        return JsonResponse({"ok": True, "duplicate": True})
+
+    account_ref = str(event.get("account_ref") or "")[:64]
+    sub_id = str(event.get("subscription_id") or "")[:120]
+    existing_same = bool(
+        account_ref and UnmatchedBillingEvent.objects.filter(
+            provider=event["provider"],
+            event_type=event["event_type"],
+            subscription_id=sub_id,
+            account_ref=account_ref,
+        ).exists()
+    )
+    if not existing_same:
+        UnmatchedBillingEvent.objects.get_or_create(
+            event_id=event["event_id"],
+            defaults={
+                "provider": event["provider"],
+                "event_type": event["event_type"],
+                "subscription_id": sub_id,
+                "account_ref": account_ref,
+                "reason": reason[:60],
+            },
+        )
+
+    if mark_review and checkout_session and checkout_session.status not in ("confirmed", "mismatched"):
+        changed = []
+        if checkout_session.status != "review":
+            checkout_session.status = "review"
+            changed.append("status")
+        if sub_id and not checkout_session.subscription_id:
+            checkout_session.subscription_id = sub_id
+            changed.append("subscription_id")
+        if event.get("user_email") and not checkout_session.checkout_email:
+            checkout_session.checkout_email = str(event["user_email"])[:254]
+            changed.append("checkout_email")
+        if event_time and (not checkout_session.last_event_at or event_time >= checkout_session.last_event_at):
+            checkout_session.last_event_at = event_time
+            changed.append("last_event_at")
+        note = "Payment activation needs review before any further checkout."
+        if checkout_session.note != note:
+            checkout_session.note = note
+            changed.append("note")
+        if changed:
+            changed.append("updated_at")
+            checkout_session.save(update_fields=changed)
+
+    return JsonResponse({"ok": True, "ignored": reason})
+
+
+@transaction.atomic
+def resolve_checkout_review(reference, resolution, *, note="", period_end=None):
+    """Explicitly resolve a CheckoutSession in `review` state (release for retry or confirm plan)."""
+    if resolution not in ("release", "confirm"):
+        raise ValueError("Resolution must be 'release' or 'confirm'.")
+    hint = CheckoutSession.objects.filter(reference=reference).values("user_id").first()
+    if not hint:
+        raise ValueError("Checkout reference not found.")
+    user = get_user_model().objects.select_for_update().get(pk=hint["user_id"])
+    session = CheckoutSession.objects.select_for_update().get(reference=reference, user=user)
+    if session.status != "review":
+        raise ValueError(f"Checkout session is '{session.status}', not 'review'.")
+
+    if resolution == "release":
+        session.status = "failed"
+        session.note = (note or "Reviewed and released for retry.")[:240]
+        session.save(update_fields=["status", "note", "updated_at"])
+        return session
+
+    previous = Subscription.objects.select_for_update().filter(user=user).first()
+    if previous and (
+        (previous.status == "active" and subscription_active(previous))
+        or previous.status in ("paused", "past_due", "pending")
+    ):
+        raise ValueError("User already has a current subscription; release the conflicting attempt instead.")
+
+    end = _parse_iso(period_end) if period_end else (timezone.now() + timedelta(days=30))
+    if not end:
+        raise ValueError("Invalid period_end timestamp.")
+    Subscription.objects.update_or_create(
+        user=user,
+        defaults={
+            "provider": session.provider,
+            "customer_id": previous.customer_id if previous else "",
+            "subscription_id": session.subscription_id or (previous.subscription_id if previous else ""),
+            "plan": session.plan if session.plan in PAID_PLANS else "pro",
+            "status": "active",
+            "current_period_end": end,
+            "cancel_at_period_end": False,
+            "last_event_at": timezone.now(),
+        },
+    )
+    session.status = "confirmed"
+    session.note = (note or "Reviewed and confirmed manually.")[:240]
+    session.save(update_fields=["status", "note", "updated_at"])
+    return session
 
 
 @csrf_exempt
@@ -256,7 +580,8 @@ def billing_summary(user):
 def billing_webhook(request):
     """Receive signed subscription lifecycle events from a configured payment provider.
 
-    Rejects all requests when BILLING_WEBHOOK_SECRET is unset (503) or signature is invalid (403).
+    Rejects requests when BILLING_WEBHOOK_SECRET is unset (503), header is malformed (400),
+    or signature / Paddle timestamp is invalid (403).
     """
     secret = settings.BILLING_WEBHOOK_SECRET
     if not secret:
@@ -264,8 +589,9 @@ def billing_webhook(request):
 
     provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
     raw_body = request.body
-    if not _verify_provider_signature(provider, request, raw_body, secret):
-        return JsonResponse({"detail": "Invalid webhook signature."}, status=403)
+    ok, error_status, error_detail = _check_provider_signature(provider, request, raw_body, secret)
+    if not ok:
+        return JsonResponse({"detail": error_detail}, status=error_status)
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))
@@ -327,15 +653,73 @@ def subscription_state(event, previous):
 def apply_event(event, event_time):
     provider = event["provider"]
     key = event["subscription_id"]
-    # Renewals may omit checkout metadata. Prefer the already linked subscription.
-    linked = Subscription.objects.filter(provider=provider, subscription_id=key).first() if key else None
+    account_ref = str(event.get("account_ref") or "").strip()
     email = event["user_email"]
-    if not linked and not email:
-        return JsonResponse({"detail": "Missing subscriber."}, status=400)
-    users = get_user_model().objects.select_for_update()
-    user = users.filter(pk=linked.user_id).first() if linked else users.filter(username=email).first()
+    now = timezone.now()
+
+    # Renewals omit checkout metadata and match via the established (provider, subscription_id).
+    linked_hint = Subscription.objects.filter(provider=provider, subscription_id=key).values("user_id").first() if key else None
+    session_hint = CheckoutSession.objects.filter(reference=account_ref).values("user_id").first() if account_ref else None
+
+    if linked_hint and session_hint and session_hint["user_id"] != linked_hint["user_id"]:
+        res = _record_unmatched(event, "account_mismatch")
+        if not json.loads(res.content).get("duplicate"):
+            CheckoutSession.objects.filter(reference=account_ref).update(
+                status="failed", note="Subscription already linked to another account.", updated_at=now
+            )
+        return res
+
+    target_user_id = (linked_hint or session_hint or {}).get("user_id")
+    if not target_user_id:
+        # Never assign a first purchase using email alone.
+        reason = "unknown_checkout_ref" if account_ref else "missing_checkout_ref"
+        return _record_unmatched(event, reason)
+
+    # Lock User row first so account deletion, checkout creation, and webhooks share one lock order.
+    user = get_user_model().objects.select_for_update().filter(pk=target_user_id).first()
     if not user:
-        return JsonResponse({"ok": True, "ignored": "unknown_user"})
+        return _record_unmatched(event, "unknown_checkout_ref" if account_ref else "missing_checkout_ref")
+
+    linked = Subscription.objects.select_for_update().filter(provider=provider, subscription_id=key).first() if key else None
+    checkout_session = (
+        CheckoutSession.objects.select_for_update().filter(reference=account_ref, user=user).first()
+        if account_ref else None
+    )
+
+    is_activation = event["event_type"] == "subscription.activated"
+    if checkout_session:
+        if checkout_session.provider not in ("", "preview") and checkout_session.provider != provider:
+            return _record_unmatched(event, "provider_mismatch", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
+        if checkout_session.subscription_id and key and checkout_session.subscription_id != key:
+            return _record_unmatched(event, "conflicting_checkout_ref", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
+        if event["plan"] and event["plan"] != checkout_session.plan:
+            return _record_unmatched(event, "plan_mismatch", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
+        if not linked:
+            if checkout_session.status == "pending" and (
+                (checkout_session.expires_at and checkout_session.expires_at <= now)
+                or (checkout_session.expires_at is None and checkout_session.created_at <= now - _checkout_ttl())
+            ):
+                checkout_session.status = "expired"
+                checkout_session.note = "Checkout expired before confirmation."
+                checkout_session.save(update_fields=["status", "note", "updated_at"])
+            if checkout_session.status == "expired":
+                return _record_unmatched(event, "expired_checkout_ref", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
+            if checkout_session.status == "canceled":
+                return _record_unmatched(event, "canceled_checkout_ref", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
+            if checkout_session.status == "review":
+                return _record_unmatched(event, "payment_under_review", checkout_session=checkout_session, mark_review=True, event_time=event_time)
+
+    previous = Subscription.objects.select_for_update().filter(user=user).first()
+    if previous and (previous.provider != provider or (key and previous.subscription_id and previous.subscription_id != key)):
+        current_active = (previous.status == "active" and subscription_active(previous)) or previous.status in ("past_due", "paused", "pending")
+        if current_active:
+            return _record_unmatched(
+                event,
+                "competing_subscription",
+                checkout_session=checkout_session,
+                mark_review=is_activation,
+                event_time=event_time,
+            )
 
     _, created = BillingEvent.objects.get_or_create(
         event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
@@ -343,13 +727,19 @@ def apply_event(event, event_time):
     if not created:
         return JsonResponse({"ok": True, "duplicate": True})
 
-    previous = Subscription.objects.select_for_update().filter(user=user).first()
+    if checkout_session and checkout_session.last_event_at and (not event_time or event_time < checkout_session.last_event_at):
+        return JsonResponse({"ok": True, "ignored": "stale"})
+
+    email_mismatch = bool(
+        checkout_session and email and email != (user.email or user.username).strip().lower()
+    )
+
     if previous:
         last = previous.last_event_at
         if last and (not event_time or event_time < last):
             return JsonResponse({"ok": True, "ignored": "stale"})
         if previous.provider != provider or (key and previous.subscription_id and previous.subscription_id != key):
-            if event["event_type"] != "subscription.activated":
+            if not is_activation:
                 return JsonResponse({"ok": True, "ignored": "unrelated_subscription"})
             previous = None
 
@@ -362,7 +752,31 @@ def apply_event(event, event_time):
                 not event_time and event["event_type"] == "subscription.updated"):
             return JsonResponse({"ok": True, "ignored": "stale"})
 
-    plan = event["plan"] if event["plan"] in ("free", "pro") else "free"
+    # Keep abandoning/failing a new unactivated checkout distinct from canceling a paid subscription.
+    active_previous = bool(previous and previous.status == "active" and subscription_active(previous))
+    if checkout_session and not linked and not active_previous and checkout_session.status == "pending" and status in ("canceled", "past_due"):
+        if email:
+            checkout_session.checkout_email = email[:254]
+        if key:
+            checkout_session.subscription_id = key[:120]
+        if event_time:
+            checkout_session.last_event_at = event_time
+        checkout_session.status = "canceled" if status == "canceled" else "failed"
+        checkout_session.note = (
+            "Checkout was canceled before activation."
+            if status == "canceled" else "Payment failed before activation."
+        )
+        checkout_session.save(update_fields=["checkout_email", "subscription_id", "last_event_at", "note", "status", "updated_at"])
+        return JsonResponse({"ok": True, "event_type": event["event_type"], "checkoutStatus": checkout_session.status})
+
+    allowed_plans = ("free", *PAID_PLANS)
+    if checkout_session:
+        plan = checkout_session.plan if checkout_session.plan in allowed_plans else "free"
+    elif event["plan"] in allowed_plans:
+        plan = event["plan"]
+    else:
+        plan = previous.plan if previous and previous.plan in allowed_plans else "free"
+
     Subscription.objects.update_or_create(
         user=user,
         defaults={
@@ -376,4 +790,25 @@ def apply_event(event, event_time):
             "last_event_at": event_time,
         },
     )
-    return JsonResponse({"ok": True, "event_type": event["event_type"]})
+
+    if checkout_session:
+        if email:
+            checkout_session.checkout_email = email[:254]
+        if key:
+            checkout_session.subscription_id = key[:120]
+        if event_time:
+            checkout_session.last_event_at = event_time
+        if email_mismatch:
+            checkout_session.note = "Checkout email differed from account email; matched by server account reference."
+        if status == "active":
+            checkout_session.status = "mismatched" if email_mismatch else "confirmed"
+        elif status == "pending":
+            checkout_session.status = "pending"
+        elif status in ("past_due", "canceled") and checkout_session.status == "pending":
+            checkout_session.status = "failed"
+        checkout_session.save(update_fields=["checkout_email", "subscription_id", "last_event_at", "note", "status", "updated_at"])
+
+    response = {"ok": True, "event_type": event["event_type"]}
+    if email_mismatch:
+        response["emailMismatch"] = True
+    return JsonResponse(response)

@@ -2,30 +2,35 @@
 import logging
 import zipfile
 from django.conf import settings
-from django.contrib.auth import logout
+from django.contrib.auth import get_user_model, logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import FileResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from rest_framework.exceptions import ValidationError
 from .accounts import is_email_verified
-from .billing import billing_summary, checkout_url
-from .models import Library, PendingDocumentDeletion
+from .billing import (
+    billing_summary, build_checkout_url, cancel_pending_checkout, checkout_url, checkout_urls,
+    expire_stale_checkouts, has_external_subscription, start_or_resume_checkout,
+)
+from .models import CheckoutSession, Library, PendingDocumentDeletion, Subscription
 from .backups import BackupError, build_archive, restore_archive
 from .cleanup import schedule_removal
-from .plans import PLANS
+from .plans import PAID_PLANS, PLANS
 
 
 def _public_context(request):
-    checkout = checkout_url()
+    urls = checkout_urls()
     return {
         "plans": PLANS,
+        "paid_plans": PAID_PLANS,
         "hosted": settings.HOSTED,
         "contact_email": settings.CONTACT_EMAIL,
-        "live_billing": bool(checkout),
-        "checkout_url": checkout,
+        "live_billing": bool(urls),
+        "checkout_url": checkout_url("pro"),
+        "checkout_urls": urls,
         "signed_in": request.user.is_authenticated,
     }
 
@@ -35,9 +40,13 @@ def welcome(request):
     return render(request, "welcome.html", _public_context(request))
 
 
+@never_cache
 @require_safe
 def pricing(request):
-    return render(request, "pricing.html", _public_context(request))
+    context = _public_context(request)
+    if request.user.is_authenticated:
+        context["billing"] = billing_summary(request.user)
+    return render(request, "pricing.html", context)
 
 
 @require_safe
@@ -64,6 +73,91 @@ def account_settings(request):
         "billing": billing_summary(request.user),
         "paper_count": paper_count,
         "review_count": review_count,
+    })
+
+
+@never_cache
+@login_required
+@require_POST
+def billing_checkout(request):
+    """Atomically start one checkout session or redirect to existing status."""
+    plan = str(request.POST.get("plan") or "pro").strip().lower()
+    state, session, target = start_or_resume_checkout(request.user, plan=plan)
+    if state == "created" and target:
+        return redirect(target)
+    if state in ("pending", "review") and session:
+        return redirect(f"/account/billing/status/?attempt={session.reference}")
+    return redirect("/account/billing/status/")
+
+
+@never_cache
+@login_required
+@require_POST
+def billing_cancel(request):
+    """Cancel an unresolved pending checkout attempt; never affects an active subscription."""
+    attempt = str(request.POST.get("attempt") or "").strip()
+    canceled = cancel_pending_checkout(request.user, attempt)
+    if canceled:
+        return redirect(f"/account/billing/status/?attempt={canceled.reference}")
+    return redirect("/account/billing/status/")
+
+
+@never_cache
+@login_required
+@require_safe
+def billing_status(request):
+    """Show durable server-verified checkout and subscription status (URL params never set state)."""
+    summary = billing_summary(request.user)
+    attempt = str(request.GET.get("attempt") or "").strip()
+    attempt_scoped = False
+    selected = None
+    if attempt:
+        selected = CheckoutSession.objects.filter(user=request.user, reference=attempt).first()
+        attempt_scoped = selected is not None
+    if selected is None:
+        selected = summary["reviewCheckout"] or summary["latestCheckout"]
+
+    resume_url = ""
+    if attempt_scoped and selected:
+        view_state = selected.status
+        if view_state == "pending":
+            base = checkout_url(selected.plan)
+            if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
+                resume_url = build_checkout_url(base, selected.reference, selected.provider)
+    elif summary["status"] == "active" and summary["planKey"] in PAID_PLANS:
+        if selected and selected.status == "mismatched":
+            view_state = "mismatched"
+        else:
+            view_state = "confirmed"
+    elif selected and selected.status == "review":
+        view_state = "review"
+    elif selected and selected.status == "pending":
+        view_state = "pending"
+        base = checkout_url(selected.plan)
+        if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
+            resume_url = build_checkout_url(base, selected.reference, selected.provider)
+    elif selected and selected.status in ("canceled", "expired", "failed"):
+        view_state = selected.status
+    elif summary["status"] == "past_due":
+        view_state = "past_due"
+    elif summary["status"] == "paused":
+        view_state = "paused"
+    elif summary["status"] == "pending":
+        view_state = "pending"
+    elif summary["status"] == "canceled":
+        view_state = "subscription_canceled"
+    elif not summary["liveBillingEnabled"] and summary["status"] in ("free", "preview"):
+        view_state = "disabled"
+    else:
+        view_state = "free"
+
+    return render(request, "billing_status.html", {
+        **_public_context(request),
+        "billing": summary,
+        "view_state": view_state,
+        "latest_checkout": selected,
+        "attempt_scoped": attempt_scoped,
+        "resume_url": resume_url,
     })
 
 
@@ -120,11 +214,44 @@ def account_delete(request):
 
     try:
         with transaction.atomic():
-            shelf = Library.objects.select_for_update().filter(owner=user).first()
+            # Lock User row first to match start_or_resume_checkout and apply_event lock order.
+            locked_user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+            if not locked_user:
+                return account_message(request, "Account already closed", "No further changes were made.", 404)
+            expire_stale_checkouts(locked_user)
+            unresolved = CheckoutSession.objects.select_for_update().filter(
+                user=locked_user, status__in=("pending", "review")
+            ).first()
+            if unresolved:
+                if unresolved.status == "review":
+                    return account_message(
+                        request,
+                        "Payment under review",
+                        "A payment activation for your account is still under review. Wait for reconciliation "
+                        "before deleting your account so no payment reference is lost.",
+                        409,
+                    )
+                return account_message(
+                    request,
+                    "Payment confirmation pending",
+                    "You have an unresolved checkout attempt. Cancel the pending checkout or wait for confirmation "
+                    "in Account settings before deleting your account.",
+                    409,
+                )
+            locked_sub = Subscription.objects.select_for_update().filter(user=locked_user).first()
+            if has_external_subscription(locked_sub) and request.POST.get("confirm_subscription_cancel") != "yes":
+                return account_message(
+                    request,
+                    "Subscription confirmation required",
+                    "Deleting Indexleaf does not automatically cancel your external subscription. "
+                    "Confirm that you understand before closing your account.",
+                    400,
+                )
+            shelf = Library.objects.select_for_update().filter(owner=locked_user).first()
             names = list(shelf.papers.exclude(document="").values_list("document", flat=True)) if shelf else []
             for name in names:
                 schedule_removal(name)
-            user.delete()
+            locked_user.delete()
     except Exception as error:
         logging.getLogger(__name__).warning("Account closure failed (%s)", type(error).__name__)
         return account_message(request, "Deletion failed", "Your account is still open. Try again later.", 503)

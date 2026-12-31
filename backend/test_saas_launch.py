@@ -217,7 +217,7 @@ class BillingLinksTests(TestCase):
         BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
     )
     def test_lemonsqueezy_checkout_uses_documented_custom_data_param(self):
-        self.assertContains(self.client.get("/account/"), "/account/billing/checkout/")
+        self.assertContains(self.client.get("/account/"), "Choose a plan")
         self.assertContains(self.client.get("/pricing/"), "/account/billing/checkout/")
         csrf = token(self.client, "/account/")
         checkout_res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
@@ -1050,7 +1050,7 @@ class SelectedAttemptStatusTests(TestCase):
             self.assertContains(page_a, "Checkout canceled before activation")
             self.assertContains(page_a, attempt_a.reference)
             self.assertContains(page_a, "Current plan:</strong> Pro (active subscription)")
-            self.assertNotContains(page_a, "Start a new checkout")
+            self.assertNotContains(page_a, "Choose a plan")
 
             page_b = c.get(f"/account/billing/status/?attempt={attempt_b.reference}&state=failed")
             self.assertContains(page_b, "Pro is active")

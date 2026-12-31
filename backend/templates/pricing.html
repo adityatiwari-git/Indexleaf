@@ -56,6 +56,8 @@
       {% else %}
         <a class="btn outline" href="/account/billing/status/" style="margin-top:auto">Current plan</a>
       {% endif %}
+    {% elif signed_in and billing.checkoutState == "review" and billing.reviewCheckout %}
+      <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}" style="margin-top:auto">Payment under review</a>
     {% elif signed_in and billing.checkoutState == "pending" and billing.pendingCheckout %}
       <a class="btn outline" href="/account/billing/status/?attempt={{ billing.pendingCheckout.reference }}" style="margin-top:auto">View pending checkout</a>
     {% elif signed_in and billing.checkoutState == "paused" or signed_in and billing.checkoutState == "past_due" %}

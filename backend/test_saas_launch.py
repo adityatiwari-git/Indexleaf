@@ -1,15 +1,19 @@
 """Tests for billing adapters, checkout binding, duplicate prevention, deletion safety, and durable status."""
 import hashlib
 import hmac
+import importlib
+import io
 import json
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.core.management import call_command
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
-from .billing import compute_signature, start_or_resume_checkout
+from .billing import compute_signature, resolve_checkout_review, start_or_resume_checkout
 from .models import BillingEvent, CheckoutSession, PendingDocumentDeletion, Subscription, UnmatchedBillingEvent
 from .plans import plan_for
 from .tests import EMAIL, PASS, register, token
@@ -736,3 +740,322 @@ class DurableCheckoutStatusTests(TestCase):
         self.assertContains(page, 'class="file-form"')
         self.assertContains(page, 'id="restore-archive"')
         self.assertNotContains(page, "body {overflow-x:hidden")
+
+
+class MigrationUpgradeTests(TransactionTestCase):
+    """Follow-up Issue 2: safe 0007 -> 0008 and null-expiry 0008 -> 0009 upgrades on SQLite and PostgreSQL."""
+
+    def _migrate_to(self, target_name):
+        executor = MigrationExecutor(connection)
+        executor.migrate([("backend", target_name)])
+        return executor
+
+    def test_upgrade_from_0007_backfills_expiry_deduplicates_pending_and_preserves_final_rows(self):
+        self.addCleanup(self._migrate_to, "0009_checkout_review_and_expiry")
+        exec_0007 = self._migrate_to("0007_checkout_sessions")
+        old_apps = exec_0007.loader.project_state([("backend", "0007_checkout_sessions")]).apps
+        User = old_apps.get_model("auth", "User")
+        LegacyCheckout = old_apps.get_model("backend", "CheckoutSession")
+
+        now = timezone.now()
+        two_days_ago = now - timedelta(days=2)
+
+        user_a = User.objects.create(username="mig_a@example.test", email="mig_a@example.test")
+        user_b = User.objects.create(username="mig_b@example.test", email="mig_b@example.test")
+        user_c = User.objects.create(username="mig_c@example.test", email="mig_c@example.test")
+        user_d = User.objects.create(username="mig_d@example.test", email="mig_d@example.test")
+
+        # User A: one 2-day-old pending + one recent valid pending.
+        a_old = LegacyCheckout.objects.create(user=user_a, reference="ilc_mig_a_old", provider="lemonsqueezy", status="pending")
+        LegacyCheckout.objects.filter(pk=a_old.pk).update(created_at=two_days_ago)
+        a_new = LegacyCheckout.objects.create(user=user_a, reference="ilc_mig_a_new", provider="lemonsqueezy", status="pending")
+        LegacyCheckout.objects.filter(pk=a_new.pk).update(created_at=now - timedelta(minutes=5))
+
+        # User B: single 2-day-old pending row.
+        b_old = LegacyCheckout.objects.create(user=user_b, reference="ilc_mig_b_old", provider="lemonsqueezy", status="pending")
+        LegacyCheckout.objects.filter(pk=b_old.pk).update(created_at=two_days_ago)
+
+        # User C: two recent valid pending rows (newest must win deterministically).
+        c_first = LegacyCheckout.objects.create(user=user_c, reference="ilc_mig_c_1", provider="lemonsqueezy", status="pending")
+        LegacyCheckout.objects.filter(pk=c_first.pk).update(created_at=now - timedelta(minutes=10))
+        c_second = LegacyCheckout.objects.create(user=user_c, reference="ilc_mig_c_2", provider="lemonsqueezy", status="pending")
+        LegacyCheckout.objects.filter(pk=c_second.pk).update(created_at=now - timedelta(minutes=2))
+
+        # User D: final rows remain untouched.
+        LegacyCheckout.objects.create(user=user_d, reference="ilc_mig_d_ok", provider="lemonsqueezy", status="confirmed")
+        LegacyCheckout.objects.create(user=user_d, reference="ilc_mig_d_fail", provider="lemonsqueezy", status="failed")
+
+        # Upgrade 0007 -> 0008 (must NOT fail on one_pending_checkout_per_user).
+        self._migrate_to("0008_checkout_hardening")
+        exec_0008 = MigrationExecutor(connection)
+        apps_0008 = exec_0008.loader.project_state([("backend", "0008_checkout_hardening")]).apps
+        Row = apps_0008.get_model("backend", "CheckoutSession")
+
+        self.assertEqual(Row.objects.get(reference="ilc_mig_a_old").status, "expired")
+        self.assertIsNotNone(Row.objects.get(reference="ilc_mig_a_old").expires_at)
+        self.assertEqual(Row.objects.get(reference="ilc_mig_a_new").status, "pending")
+        self.assertIsNotNone(Row.objects.get(reference="ilc_mig_a_new").expires_at)
+
+        self.assertEqual(Row.objects.get(reference="ilc_mig_b_old").status, "expired")
+        self.assertIsNotNone(Row.objects.get(reference="ilc_mig_b_old").expires_at)
+
+        self.assertEqual(Row.objects.get(reference="ilc_mig_c_1").status, "expired")
+        self.assertEqual(Row.objects.get(reference="ilc_mig_c_2").status, "pending")
+
+        self.assertEqual(Row.objects.get(reference="ilc_mig_d_ok").status, "confirmed")
+        self.assertEqual(Row.objects.get(reference="ilc_mig_d_fail").status, "failed")
+
+        # Simulate an already-applied 0008 database with a null-expiry old pending row, then run 0009.
+        b_row = Row.objects.get(reference="ilc_mig_b_old")
+        Row.objects.filter(pk=b_row.pk).update(status="pending", expires_at=None, created_at=two_days_ago, note="")
+        self._migrate_to("0009_checkout_review_and_expiry")
+
+        repaired = CheckoutSession.objects.get(reference="ilc_mig_b_old")
+        self.assertEqual(repaired.status, "expired")
+        self.assertIsNotNone(repaired.expires_at)
+
+    def test_0009_backfill_is_idempotent_when_run_twice(self):
+        mod = importlib.import_module("backend.migrations.0009_checkout_review_and_expiry")
+        user = get_user_model().objects.create_user(username="mig_idem@example.test", email="mig_idem@example.test")
+        row = CheckoutSession.objects.create(reference="ilc_idem_null", user=user, provider="lemonsqueezy", status="pending")
+        CheckoutSession.objects.filter(pk=row.pk).update(expires_at=None, created_at=timezone.now() - timedelta(days=1))
+        from django.apps import apps
+        with connection.schema_editor() as editor:
+            mod.reconcile_null_expiry_pending_checkouts(apps, editor)
+            mod.reconcile_null_expiry_pending_checkouts(apps, editor)
+        row.refresh_from_db()
+        self.assertEqual(row.status, "expired")
+        self.assertIsNotNone(row.expires_at)
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_compete_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+    BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
+)
+class CompetingActivationTests(TestCase):
+    """Follow-up Issue 3: keep retry subscription B active when old failed attempt A later activates."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+        self.now = timezone.now()
+
+    def _ls_event(self, event_id, event_name, sub_id, *, ref="", offset=0):
+        meta = {"event_name": event_name, "event_id": event_id}
+        if ref:
+            meta["custom_data"] = {"account_ref": ref}
+        payload = {
+            "meta": meta,
+            "data": {
+                "id": sub_id,
+                "attributes": {
+                    "user_email": EMAIL,
+                    "renews_at": (self.now + timedelta(days=30)).isoformat(),
+                    "updated_at": (self.now + timedelta(seconds=offset)).isoformat(),
+                },
+            },
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        return self.client.post(
+            "/api/billing/webhook/", data=raw, content_type="application/json",
+            HTTP_X_SIGNATURE=compute_signature("ls_compete_secret", raw),
+        )
+
+    def test_late_activation_for_failed_attempt_a_never_replaces_active_subscription_b(self):
+        attempt_a = _make_checkout(self.user, "lemonsqueezy", "ilc_comp_a")
+        self.assertEqual(self._ls_event("evt_a_fail", "subscription_past_due", "sub_A", ref=attempt_a.reference, offset=1).status_code, 200)
+        attempt_a.refresh_from_db()
+        self.assertEqual(attempt_a.status, "failed")
+
+        attempt_b = _make_checkout(self.user, "lemonsqueezy", "ilc_comp_b")
+        self.assertEqual(self._ls_event("evt_b_ok", "subscription_created", "sub_B", ref=attempt_b.reference, offset=2).status_code, 200)
+        self.assertEqual(Subscription.objects.get(user=self.user).subscription_id, "sub_B")
+
+        # Late activation for A must NOT overwrite B or mark A confirmed.
+        conflict = self._ls_event("evt_a_late_ok", "subscription_created", "sub_A", ref=attempt_a.reference, offset=3)
+        self.assertEqual(conflict.json().get("ignored"), "competing_subscription")
+        self.assertEqual(Subscription.objects.get(user=self.user).subscription_id, "sub_B")
+        attempt_a.refresh_from_db()
+        attempt_b.refresh_from_db()
+        self.assertEqual(attempt_a.status, "review")
+        self.assertEqual(attempt_b.status, "confirmed")
+        self.assertEqual(UnmatchedBillingEvent.objects.filter(reason="competing_subscription").count(), 1)
+
+        # Duplicate replay creates no second reconciliation record.
+        dup = self._ls_event("evt_a_late_ok", "subscription_created", "sub_A", ref=attempt_a.reference, offset=3)
+        self.assertTrue(dup.json().get("duplicate"))
+        self.assertEqual(UnmatchedBillingEvent.objects.filter(reason="competing_subscription").count(), 1)
+
+        # Renewal for B without checkout metadata still succeeds!
+        renew = self._ls_event("evt_b_renew", "subscription_updated", "sub_B", offset=4)
+        self.assertEqual(renew.status_code, 200)
+        self.assertEqual(renew.json().get("event_type"), "subscription.updated")
+        self.assertEqual(plan_for(self.user), "pro")
+
+        # Resolving A as confirm while B is active is refused; releasing works cleanly.
+        with self.assertRaises(ValueError):
+            resolve_checkout_review(attempt_a.reference, "confirm")
+        resolve_checkout_review(attempt_a.reference, "release")
+        attempt_a.refresh_from_db()
+        self.assertEqual(attempt_a.status, "failed")
+
+    def test_legitimate_repurchase_after_completed_cancellation_succeeds(self):
+        first = _make_checkout(self.user, "lemonsqueezy", "ilc_rep_1")
+        self._ls_event("evt_rep_1", "subscription_created", "sub_old", ref=first.reference, offset=1)
+        self._ls_event("evt_rep_cancel", "subscription_expired", "sub_old", offset=2)
+        self.assertEqual(plan_for(self.user), "free")
+
+        second = _make_checkout(self.user, "lemonsqueezy", "ilc_rep_2")
+        res = self._ls_event("evt_rep_2", "subscription_created", "sub_new", ref=second.reference, offset=3)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(plan_for(self.user), "pro")
+        self.assertEqual(Subscription.objects.get(user=self.user).subscription_id, "sub_new")
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_review_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+    CONTACT_EMAIL="support@indexleaf.test",
+)
+class PaymentUnderReviewTests(TestCase):
+    """Follow-up Issue 4: late activation after expiry or cancellation shows Payment under review and blocks repayment."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+
+    def _activate(self, event_id, ref, sub_id, occurred_at):
+        payload = {
+            "meta": {"event_name": "subscription_created", "event_id": event_id, "custom_data": {"account_ref": ref}},
+            "data": {
+                "id": sub_id,
+                "attributes": {
+                    "user_email": EMAIL,
+                    "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
+                    "updated_at": occurred_at.isoformat(),
+                },
+            },
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        return self.client.post(
+            "/api/billing/webhook/", data=raw, content_type="application/json",
+            HTTP_X_SIGNATURE=compute_signature("ls_review_secret", raw),
+        )
+
+    def test_late_activation_after_expiry_flags_review_blocks_checkout_and_deletion_and_resolves(self):
+        start = timezone.now() - timedelta(minutes=36)
+        session = CheckoutSession.objects.create(
+            reference="ilc_late_exp", user=self.user, provider="lemonsqueezy", plan="pro",
+            status="pending", expires_at=start + timedelta(minutes=30),
+        )
+        CheckoutSession.objects.filter(pk=session.pk).update(created_at=start)
+
+        res = self._activate("evt_late_exp_1", session.reference, "sub_late_exp", start + timedelta(minutes=26))
+        self.assertEqual(res.json().get("ignored"), "expired_checkout_ref")
+        # Repeated event (same ID or new ID) creates no second reconciliation record.
+        self.assertTrue(self._activate("evt_late_exp_1", session.reference, "sub_late_exp", start + timedelta(minutes=26)).json().get("duplicate"))
+        self._activate("evt_late_exp_2", session.reference, "sub_late_exp", start + timedelta(minutes=27))
+        self.assertEqual(UnmatchedBillingEvent.objects.filter(account_ref=session.reference).count(), 1)
+
+        self.assertEqual(plan_for(self.user), "free")
+        session.refresh_from_db()
+        self.assertEqual(session.status, "review")
+
+        # Blocked across pricing, account, status, direct checkout POST, and deletion.
+        self.assertContains(self.client.get("/pricing/"), "Payment under review")
+        self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
+        self.assertContains(self.client.get("/account/"), "Payment under review")
+        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        status_page = self.client.get(f"/account/billing/status/?attempt={session.reference}")
+        self.assertContains(status_page, "Payment under review")
+        self.assertContains(status_page, "support@indexleaf.test")
+        self.assertNotContains(status_page, "Try again")
+
+        csrf = token(self.client, "/account/")
+        post_res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
+        self.assertRedirects(post_res, f"/account/billing/status/?attempt={session.reference}")
+        self.assertEqual(CheckoutSession.objects.filter(user=self.user).count(), 1)
+
+        del_res = self.client.post("/account/delete/", {"password": PASS}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertContains(del_res, "Payment under review", status_code=409)
+
+        # Operator resolves via management command -> confirm Pro activates cleanly.
+        out = io.StringIO()
+        call_command("resolve_billing_review", session.reference, resolution="confirm", note="Verified charge", stdout=out)
+        self.assertEqual(plan_for(self.user), "pro")
+        session.refresh_from_db()
+        self.assertEqual(session.status, "confirmed")
+
+    def test_late_activation_after_cancel_flags_review_and_release_allows_retry(self):
+        session = _make_checkout(self.user, "lemonsqueezy", "ilc_late_can")
+        csrf = token(self.client, "/account/")
+        self.client.post("/account/billing/cancel/", {"attempt": session.reference}, HTTP_X_CSRFTOKEN=csrf)
+        res = self._activate("evt_late_can_1", session.reference, "sub_late_can", timezone.now())
+        self.assertEqual(res.json().get("ignored"), "canceled_checkout_ref")
+        self.assertEqual(plan_for(self.user), "free")
+        session.refresh_from_db()
+        self.assertEqual(session.status, "review")
+        self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
+
+        call_command("resolve_billing_review", session.reference, resolution="release", stdout=io.StringIO())
+        session.refresh_from_db()
+        self.assertEqual(session.status, "failed")
+        self.assertContains(self.client.get("/pricing/"), "Upgrade to Pro")
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_attempt_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
+)
+class SelectedAttemptStatusTests(TestCase):
+    """Follow-up Issue 5: viewing canceled attempt A shows A's canceled result alongside current Pro plan from B."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.other = get_user_model().objects.create_user(username="other_att@example.test", email="other_att@example.test", password=PASS)
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+
+    def test_canceled_attempt_a_shows_canceled_alongside_active_pro_from_b(self):
+        attempt_a = _make_checkout(self.user, "lemonsqueezy", "ilc_att_a")
+        csrf = token(self.client, "/account/")
+        self.client.post("/account/billing/cancel/", {"attempt": attempt_a.reference}, HTTP_X_CSRFTOKEN=csrf)
+
+        attempt_b = _make_checkout(self.user, "lemonsqueezy", "ilc_att_b")
+        payload = {
+            "meta": {"event_name": "subscription_created", "event_id": "evt_att_b", "custom_data": {"account_ref": attempt_b.reference}},
+            "data": {"id": "sub_att_b", "attributes": {"renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        self.assertEqual(
+            self.client.post("/api/billing/webhook/", data=raw, content_type="application/json",
+                             HTTP_X_SIGNATURE=compute_signature("ls_attempt_secret", raw)).status_code,
+            200,
+        )
+
+        # Viewing A shows A's canceled status AND the current active Pro plan.
+        for c in (self.client, Client(enforce_csrf_checks=True)):
+            c.force_login(self.user)
+            page_a = c.get(f"/account/billing/status/?attempt={attempt_a.reference}&state=confirmed")
+            self.assertContains(page_a, "Checkout canceled before activation")
+            self.assertContains(page_a, attempt_a.reference)
+            self.assertContains(page_a, "Current plan:</strong> Pro (active subscription)")
+            self.assertNotContains(page_a, "Start a new checkout")
+
+            page_b = c.get(f"/account/billing/status/?attempt={attempt_b.reference}&state=failed")
+            self.assertContains(page_b, "Pro is active")
+
+        # Foreign attempt reference never leaks another user's state.
+        foreign = _make_checkout(self.other, "lemonsqueezy", "ilc_att_foreign", status="canceled")
+        res_foreign = self.client.get(f"/account/billing/status/?attempt={foreign.reference}&state=failed")
+        self.assertContains(res_foreign, "Pro is active")
+        self.assertNotContains(res_foreign, foreign.reference)

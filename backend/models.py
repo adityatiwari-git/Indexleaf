@@ -98,6 +98,7 @@ class CheckoutSession(models.Model):
         ("pending", "Pending"),
         ("confirmed", "Confirmed"),
         ("mismatched", "Email mismatch"),
+        ("review", "Payment under review"),
         ("canceled", "Canceled"),
         ("expired", "Expired"),
         ("failed", "Failed"),

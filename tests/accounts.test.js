@@ -56,3 +56,15 @@ test("email verification reminder dismissal is scoped by internal user ID, not s
   // Guests never see the reminder.
   assert.equal(plans.shouldShowVerifyNotice({userId:"", emailVerified:false, storage}), false)
 })
+
+test("main.js imports per-user verification helpers, clears legacy key, and wires dismiss-verify safely", async () => {
+  const { readFile } = await import("node:fs/promises")
+  const source = await readFile(new URL("../app/js/main.js", import.meta.url), "utf8")
+  assert.match(source, /import\s*\{[^}]*\bshouldShowVerifyNotice\b[^}]*\bverifyDismissKey\b[^}]*\}\s*from\s*"\.\/plans\.js"/)
+  assert.match(source, /const userId = document\.body\.dataset\.userId/)
+  assert.match(source, /removeItem\("indexleaf-verify-dismissed"\)/)
+  assert.doesNotMatch(source, /getItem\("indexleaf-verify-dismissed"\)/)
+  assert.doesNotMatch(source, /setItem\("indexleaf-verify-dismissed"/)
+  assert.match(source, /case "dismiss-verify":[\s\S]*verifyDismissKey\(userId\)[\s\S]*syncVerifyNotice\(\)/)
+  assert.match(source, /function verifyStorage\(\)[\s\S]*catch \{ return null \}/)
+})

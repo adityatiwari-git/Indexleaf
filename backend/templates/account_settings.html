@@ -30,9 +30,17 @@
       {% if billing.latestCheckout and billing.latestCheckout.status == "mismatched" %}
         <p class="site-note">Matched to your account using your checkout reference. The payment email differed from {{ user.email }}.</p>
       {% endif %}
+      {% if billing.reviewCheckout %}
+        <p class="site-note">Another checkout attempt (<strong>{{ billing.reviewCheckout.reference }}</strong>) is under review. <a href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}">View status</a></p>
+      {% endif %}
       <div class="site-cta" style="margin-top:8px">
         {% if billing.portalUrl %}<a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Manage subscription</a>{% endif %}
         <a href="/account/billing/status/">View billing status</a>
+      </div>
+    {% elif billing.checkoutState == "review" and billing.reviewCheckout %}
+      <p><span class="site-badge warn">Payment under review</span> A payment activation for <strong>{{ billing.reviewCheckout.reference }}</strong> needs manual review. Please do not pay again while review is open.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}">View review status</a>
       </div>
     {% elif billing.checkoutState == "pending" and billing.pendingCheckout %}
       <p><span class="site-badge draft">Checkout pending</span> Waiting for payment confirmation. Free limits apply until your payment provider confirms activation.</p>
@@ -94,7 +102,15 @@
   <section class="site-card danger-card">
     <h2 style="color:#a43226">Delete account</h2>
     <p>This permanently deletes your account, library records, notes, systematic reviews, and all attached PDFs. Check your backup first. This cannot be undone.</p>
-    {% if billing.pendingCheckout %}
+    {% if billing.reviewCheckout %}
+      <div class="sub-delete-warning" role="alert">
+        <strong>Payment under review</strong>
+        <p>Checkout reference <strong>{{ billing.reviewCheckout.reference }}</strong> needs manual review before you delete your account.{% if contact_email %} Contact <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> for help.{% endif %}</p>
+        <div class="site-cta" style="margin-top:4px">
+          <a class="btn outline" href="/account/billing/status/?attempt={{ billing.reviewCheckout.reference }}">View review status</a>
+        </div>
+      </div>
+    {% elif billing.pendingCheckout %}
       <div class="sub-delete-warning" role="alert">
         <strong>Payment confirmation pending</strong>
         <p>You have an unresolved checkout attempt. Deleting your account now could prevent matching an in-progress payment. Check its status or cancel the pending checkout before closing your account.</p>
@@ -131,7 +147,7 @@
           <span>I understand that deleting my Indexleaf account does not cancel my external subscription.</span>
         </label>
       {% endif %}
-      <button class="btn danger-btn" type="submit"{% if billing.pendingCheckout %} disabled{% endif %}>Permanently delete my account</button>
+      <button class="btn danger-btn" type="submit"{% if billing.pendingCheckout or billing.reviewCheckout %} disabled{% endif %}>Permanently delete my account</button>
     </form>
   </section>
 </div>

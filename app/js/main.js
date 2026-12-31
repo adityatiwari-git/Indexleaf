@@ -9,12 +9,13 @@ import { readPdf } from "./pdf.js"
 import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
-import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, usage } from "./plans.js"
+import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, shouldShowVerifyNotice, usage, verifyDismissKey } from "./plans.js"
 import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
 import { canLeaveReview, hasUnsavedReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const access = JSON.parse($("#library-access").textContent)
+const userId = document.body.dataset.userId || ""
 const signedIn = access.current !== "guest"
 const { openLibrary, read, save } = signedIn ? account : guest
 const state = { access, plan:access.plans[access.current], email:account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
@@ -41,15 +42,22 @@ function showPlans(reason = "") {
   modal.show("Plans and usage", planPanel(state, reason), "plans-dialog")
 }
 
+function verifyStorage() {
+  try { return sessionStorage } catch { return null }
+}
+
 function syncVerifyNotice(verified = access.emailVerified) {
   const notice = $("#verify-notice")
   if (!notice) return
   if (typeof verified === "boolean") access.emailVerified = verified
-  const dismissed = (() => {
-    try { return sessionStorage.getItem("indexleaf-verify-dismissed") === "1" }
-    catch { return false }
-  })()
-  notice.hidden = !(signedIn && access.emailVerified === false && !dismissed)
+  const storage = verifyStorage()
+  // Clear legacy shared dismissal key without copying it to any account.
+  try { storage?.removeItem("indexleaf-verify-dismissed") } catch {}
+  notice.hidden = !(signedIn && shouldShowVerifyNotice({
+    userId,
+    emailVerified: access.emailVerified,
+    storage,
+  }))
 }
 
 function checkUpdates(changed, plan = access.current, emailVerified = access.emailVerified) {
@@ -393,8 +401,9 @@ async function act(action, id) {
     case "reload-library": return location.reload()
     case "dismiss-verify": {
       const key = verifyDismissKey(userId)
-      if (key) {
-        try { sessionStorage.setItem(key, "1") } catch {}
+      const storage = verifyStorage()
+      if (key && storage) {
+        try { storage.setItem(key, "1") } catch {}
       }
       syncVerifyNotice()
       return

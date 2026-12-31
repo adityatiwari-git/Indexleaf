@@ -82,7 +82,7 @@ def billing_checkout(request):
     state, session, target = start_or_resume_checkout(request.user)
     if state == "created" and target:
         return redirect(target)
-    if state == "pending" and session:
+    if state in ("pending", "review") and session:
         return redirect(f"/account/billing/status/?attempt={session.reference}")
     return redirect("/account/billing/status/")
 
@@ -106,18 +106,28 @@ def billing_status(request):
     """Show durable server-verified checkout and subscription status (URL params never set state)."""
     summary = billing_summary(request.user)
     attempt = str(request.GET.get("attempt") or "").strip()
+    attempt_scoped = False
     selected = None
     if attempt:
         selected = CheckoutSession.objects.filter(user=request.user, reference=attempt).first()
+        attempt_scoped = selected is not None
     if selected is None:
-        selected = summary["latestCheckout"]
+        selected = summary["reviewCheckout"] or summary["latestCheckout"]
 
     resume_url = ""
-    if summary["status"] == "active" and summary["planKey"] == "pro":
+    if attempt_scoped and selected:
+        view_state = selected.status
+        if view_state == "pending":
+            base = checkout_url()
+            if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
+                resume_url = build_checkout_url(base, selected.reference, selected.provider)
+    elif summary["status"] == "active" and summary["planKey"] == "pro":
         if selected and selected.status == "mismatched":
             view_state = "mismatched"
         else:
             view_state = "confirmed"
+    elif selected and selected.status == "review":
+        view_state = "review"
     elif selected and selected.status == "pending":
         view_state = "pending"
         base = checkout_url()
@@ -143,6 +153,7 @@ def billing_status(request):
         "billing": summary,
         "view_state": view_state,
         "latest_checkout": selected,
+        "attempt_scoped": attempt_scoped,
         "resume_url": resume_url,
     })
 
@@ -205,10 +216,18 @@ def account_delete(request):
             if not locked_user:
                 return account_message(request, "Account already closed", "No further changes were made.", 404)
             expire_stale_checkouts(locked_user)
-            pending_checkout = CheckoutSession.objects.select_for_update().filter(
-                user=locked_user, status="pending"
+            unresolved = CheckoutSession.objects.select_for_update().filter(
+                user=locked_user, status__in=("pending", "review")
             ).first()
-            if pending_checkout:
+            if unresolved:
+                if unresolved.status == "review":
+                    return account_message(
+                        request,
+                        "Payment under review",
+                        "A payment activation for your account is still under review. Wait for reconciliation "
+                        "before deleting your account so no payment reference is lost.",
+                        409,
+                    )
                 return account_message(
                     request,
                     "Payment confirmation pending",

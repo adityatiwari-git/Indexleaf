@@ -21,6 +21,14 @@
         <a class="btn primary" href="/">Open library</a>
         <a class="btn outline" href="/account/">Account settings</a>
       </div>
+    {% elif view_state == "review" %}
+      <span class="site-badge warn">Payment under review</span>
+      <h2>Please do not pay again</h2>
+      <p>A payment activation was reported for checkout reference <strong>{{ latest_checkout.reference }}</strong>, but it needs manual review before we can confirm or release it.{% if contact_email %} Contact <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> with this reference for help.{% else %} Contact support with this reference for help.{% endif %}</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn outline" href="/account/billing/status/{% if latest_checkout %}?attempt={{ latest_checkout.reference }}{% endif %}">Refresh status</a>
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
     {% elif view_state == "pending" %}
       <span class="site-badge draft">Pending confirmation</span>
       <h2>Waiting for your payment provider</h2>
@@ -40,7 +48,7 @@
     {% elif view_state == "canceled" %}
       <span class="site-badge draft">Checkout canceled</span>
       <h2>Checkout canceled before activation</h2>
-      <p>This new checkout attempt was canceled and no subscription was started. Existing account data is untouched.</p>
+      <p>This checkout attempt{% if latest_checkout %} (<strong>{{ latest_checkout.reference }}</strong>){% endif %} was canceled and no subscription was started from it.</p>
       <div class="site-cta" style="margin-top:8px">
         {% if billing.canStartCheckout %}
           <form method="post" action="/account/billing/checkout/">
@@ -53,7 +61,7 @@
     {% elif view_state == "expired" %}
       <span class="site-badge draft">Checkout expired</span>
       <h2>Checkout expired before confirmation</h2>
-      <p>This checkout attempt timed out before payment confirmation. No subscription was activated. If you were charged, contact support before paying again.</p>
+      <p>This checkout attempt{% if latest_checkout %} (<strong>{{ latest_checkout.reference }}</strong>){% endif %} timed out before payment confirmation. No subscription was activated. If you were charged, contact support before paying again.</p>
       <div class="site-cta" style="margin-top:8px">
         {% if billing.canStartCheckout %}
           <form method="post" action="/account/billing/checkout/">
@@ -65,8 +73,8 @@
       </div>
     {% elif view_state == "failed" %}
       <span class="site-badge warn">Payment failed</span>
-      <h2>No upgrade was applied</h2>
-      <p>Your payment could not be completed. No account data was lost, and your Free limits remain available.</p>
+      <h2>No upgrade was applied from this attempt</h2>
+      <p>This checkout attempt{% if latest_checkout %} (<strong>{{ latest_checkout.reference }}</strong>){% endif %} could not be completed. No account data was lost.</p>
       <div class="site-cta" style="margin-top:8px">
         {% if billing.canStartCheckout %}
           <form method="post" action="/account/billing/checkout/">
@@ -121,6 +129,13 @@
         <a class="btn outline" href="/pricing/">View plans</a>
         <a class="btn outline" href="/account/">Account settings</a>
       </div>
+    {% endif %}
+
+    {% if attempt_scoped and view_state != "confirmed" and view_state != "mismatched" %}
+      <p class="site-note" style="margin-top:12px">
+        <strong>Current plan:</strong> {{ billing.plan.name }}{% if billing.status == "active" and billing.planKey == "pro" %} (active subscription){% if billing.cancelAtPeriodEnd %} — will not renew{% endif %}{% elif billing.status == "paused" %} (subscription paused){% elif billing.status == "past_due" %} (payment past due){% endif %}
+        {% if billing.status == "active" and billing.planKey == "pro" %} · <a href="/">Open library</a>{% endif %}
+      </p>
     {% endif %}
   </section>
 </div>

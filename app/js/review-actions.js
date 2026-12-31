@@ -30,6 +30,13 @@ function getTracker(state) {
 
 function resetTracker(state) {
   const tracker = getTracker(state)
+  state.revFilter = "pending"
+  state.revStage = "ta"
+  state.revQueueIdx = 0
+  state.revStudyPick = []
+  state.revExcludeOpen = ""
+  state.revExcludeNote = null
+  state.revEvidencePage = 0
   tracker.generation += 1
   tracker.localSeq = 0
   tracker.sentSeq = 0
@@ -83,7 +90,7 @@ export async function loadReviewsList(state, renderContent, report) {
   }
   try {
     state.reviewsList = await account.listReviews()
-    renderContent()
+    if (!state.review) renderContent()
   } catch (error) {
     report(error)
   }
@@ -141,7 +148,8 @@ export async function persistReview(state, nextReview, { renderContent, notify, 
               }
             }
             updateSavePill(state)
-            if (!quiet && sendingSeq === tracker.latestSeq) renderContent()
+            // The optimistic render already showed this edit. Redrawing here would
+            // erase text typed in the next field while the request was in flight.
           } catch (error) {
             if (tracker.generation !== gen || state.review?.id !== sendingId) return
             if (error.status === 409) {
@@ -156,8 +164,8 @@ export async function persistReview(state, nextReview, { renderContent, notify, 
               notify?.(error.message || "Could not save review. Click Retry.")
             }
             while (tracker.waiters.length) tracker.waiters.shift().resolve(false)
+            // Keep newer text in the active form, even when this request fails.
             updateSavePill(state)
-            if (!quiet) renderContent()
             return
           }
         }
@@ -262,8 +270,11 @@ export async function handleReviewAction(action, id, ctx) {
       return modal.show("Delete review?",
         `<p>This removes the review workspace, search log, screening decisions, and evidence table. Your original papers and PDFs in the main Library will <b>not</b> be deleted.</p>
         <div class="form-buttons">${button("close", "Cancel", "", "light")}${button("rev-delete-confirm", "Delete review", "", "delete", id)}</div>`)
-    case "rev-delete-confirm":
-      await account.deleteReviewRemote(id)
+    case "rev-delete-confirm": {
+      if (!await canLeaveReview(state, notify)) return
+      const revision = state.review?.id === id ? state.revRevision
+        : state.reviewsList.find(r => r.id === id)?.revision
+      await account.deleteReviewRemote(id, revision)
       if (state.review?.id === id) {
         resetTracker(state)
         state.review = null
@@ -271,6 +282,7 @@ export async function handleReviewAction(action, id, ctx) {
       modal.dialog.close()
       notify("Review deleted. Library papers kept.")
       return loadReviewsList(state, renderContent, report)
+    }
     case "rev-tab": {
       if (!state.review) return
       state.revTab = id
@@ -374,8 +386,7 @@ export async function handleReviewAction(action, id, ctx) {
       return
     }
     case "rev-dup-dismiss":
-      state.revDismissedDups = [...new Set([...(state.revDismissedDups || []), id])]
-      return renderContent()
+      return save({ ...state.review, dismissedPairs: [...new Set([...(state.review.dismissedPairs || []), id])] })
     case "rev-dup-confirm": {
       const [keepId, dupId, reason] = String(id || "").split("|")
       const ok = await save(confirmDuplicate(state.review, keepId, dupId, reason || "Confirmed"))
@@ -410,18 +421,23 @@ export async function handleReviewAction(action, id, ctx) {
       if (ok) notify(`Retrieval status: ${status}`)
       return
     }
-    case "rev-exclude-cancel":
+    case "rev-exclude-cancel": {
+      const draft = document.querySelector('#rev-ft-exclude-form [name="note"]')?.value
       state.revExcludeOpen = ""
-      return renderContent()
+      renderContent()
+      const note = document.querySelector("#rev-screen-note")
+      if (note && draft !== undefined) note.value = draft
+      return
+    }
     case "rev-decide": {
       const [recId, decision] = String(id || "").split("|")
       const stage = state.revStage || "ta"
+      const note = document.querySelector("#rev-screen-note")?.value
       if (stage === "ft" && decision === "exclude") {
         state.revExcludeOpen = recId
+        state.revExcludeNote = note
         return renderContent()
       }
-      const noteEl = document.querySelector("#rev-screen-note")
-      const note = noteEl ? noteEl.value : undefined
       const next = stage === "ta"
         ? decideTitleAbstract(state.review, recId, decision, { reviewer: state.email || "Demo reviewer", note })
         : decideFullText(state.review, recId, decision, { reviewer: state.email || "Demo reviewer", note })
@@ -434,6 +450,9 @@ export async function handleReviewAction(action, id, ctx) {
       if (ok) notify("Undid last decision")
       return
     }
+    case "rev-evidence-page":
+      state.revEvidencePage = Number(id)
+      return renderContent()
     case "rev-add-col-open":
       return modal.show("Add evidence field", `<form id="rev-col-form" class="rev-form">
         <label>Field name<input name="label" maxlength="48" required autofocus placeholder="e.g. Funding source or Code availability"></label>
@@ -492,7 +511,8 @@ export async function handleReviewAction(action, id, ctx) {
         return showPlans("Pro and Researcher plans include the consolidated printable review report (question, criteria, search log, dated decisions, PRISMA diagram, evidence table, and references).")
       }
       if (!state.email) return showPlans()
-      const blob = await account.reviewReport(state.review.id)
+      if (!await canLeaveReview(state, notify)) return
+      const blob = await account.reviewReport(state.review.id, state.revRevision)
       return download("Indexleaf-review-report.html", blob, "text/html")
     }
   }
@@ -506,6 +526,7 @@ export async function handleReviewSubmit(form, ctx) {
 
   switch (form.id) {
     case "rev-new-form": {
+      if (!data.title?.trim()) throw Error("Enter a review title.")
       let rv = createReview({ title: data.title, question: data.question })
       const seed = data.seed || "empty"
       if (seed === "selected") {
@@ -548,6 +569,7 @@ export async function handleReviewSubmit(form, ctx) {
       return renderContent()
     }
     case "rev-setup-form": {
+      if (!data.title?.trim()) throw Error("Enter a review title.")
       const patch = {
         title: data.title,
         questionMode: data.questionMode,
@@ -559,7 +581,8 @@ export async function handleReviewSubmit(form, ctx) {
         exclusion: data.exclusion,
         notes: data.notes
       }
-      if (data.questionMode === "structured") {
+      // Also retain populated PICO fields while the plain question is shown.
+      if (data.pico_population !== undefined) {
         patch.structured = {
           population: data.pico_population || "",
           intervention: data.pico_intervention || "",
@@ -647,9 +670,11 @@ export async function handleReviewSubmit(form, ctx) {
 
 export async function handleReviewImportFile(file, ctx) {
   const { state, renderContent, notify, showPlans } = ctx
-  if (!file) return
+  if (!file || !state.review) return
+  const originalId = state.review.id
   if (file.size > 30 * 1024 * 1024) throw Error("File exceeds 30 MB.")
   const parsed = parseReferences(await file.text())
+  if (state.review?.id !== originalId) return notify("The review changed. Reopen the intended review to import.")
   const next = addSearchRun(state.review, {
     source: file.name,
     query: `File import: ${file.name}`,
@@ -675,7 +700,7 @@ export async function handleEvidenceCellChange(el, ctx) {
 export function handleScreeningShortcut(event, ctx) {
   const { state } = ctx
   if (state.section !== "reviews" || !state.review || state.revTab !== "screening") return false
-  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || state.revExcludeOpen) return false
   if (event.target.matches("input,textarea,select,button,a")) return false
   if (window.getSelection?.().toString()) return false
   const key = event.key.toLowerCase()

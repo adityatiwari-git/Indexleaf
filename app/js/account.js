@@ -71,7 +71,8 @@ export async function openLibrary() {
       throw error
     }
   }
-  return {papers:data.papers, settings:data.settings}
+  // Empty-account ZIPs and older imports may predate one or more preferences.
+  return {papers:data.papers, settings:{...sampleLibrary(false).settings, ...data.settings}}
 }
 
 export async function read(table, key) {
@@ -113,7 +114,11 @@ export async function listReviews() {
 }
 
 export async function getReview(key) {
-  return (await request("/api/reviews/" + encodeURIComponent(key) + "/")).json()
+  const data = await (await request("/api/reviews/" + encodeURIComponent(key) + "/")).json()
+  // Legacy ZIPs can omit optional arrays needed by the workspace.
+  data.review = {searches:[], records:[], occurrences:[], studies:[], evidence:{}, decisionHistory:[],
+    customFields:[], ...data.review}
+  return data
 }
 
 export async function createReviewRemote(review) {
@@ -126,8 +131,8 @@ export async function saveReviewRemote(key, review, rev) {
   return response.json()
 }
 
-export async function deleteReviewRemote(key) {
-  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/", JSON.stringify({}), undefined, "DELETE")
+export async function deleteReviewRemote(key, revision) {
+  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/", JSON.stringify({revision}), undefined, "DELETE")
   return response.json()
 }
 
@@ -136,8 +141,8 @@ export async function restoreReviewRemote(backupPayload) {
   return response.json()
 }
 
-export async function reviewReport(key) {
-  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/report/", JSON.stringify({}))
+export async function reviewReport(key, revision) {
+  const response = await post("/api/reviews/" + encodeURIComponent(key) + "/report/", JSON.stringify({revision}))
   return response.blob()
 }
 

@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { parseReferences, toCsv, toRis, restoreBackup } from "../app/js/references.js"
+import { parseReferences, toCsv, toRis, toBibtex, restoreBackup } from "../app/js/references.js"
 import { duplicates } from "../app/js/analysis.js"
 import { readBatch } from "../app/js/imports.js"
 
@@ -83,4 +83,15 @@ test("oversized files and batches are reported before reading", async () => {
   const batch = await readBatch([{name:"huge", size:32*1024*1024}],()=>{})
   assert.match(batch.messages[0], /30 MB/)
   await assert.rejects(readBatch(Array(31),()=>{}),/30 files/)
+})
+
+test("BibTeX export escapes reserved characters, separates authors and excludes private notes", () => {
+  const p = {...entry, title:"DNA & RNA_1: 50% {observed} #1", authors:"Singh, A.; Chen, B.",
+    abstract:"A $5 result with ~ and ^ and a \\ slash", notes:"private draft"}
+  const bib = toBibtex([p, p])
+  assert.doesNotMatch(bib, /private draft/)
+  assert.match(bib, /Singh, A\. and Chen, B\./)
+  assert.equal(new Set([...bib.matchAll(/^@\w+\{([^,]+)/gm)].map(m => m[1])).size, 2)
+  const {notes, ...expected} = p
+  assert.deepEqual(parseReferences(bib).papers, [expected, expected])
 })

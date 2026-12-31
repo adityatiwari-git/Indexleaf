@@ -24,6 +24,8 @@ def home(request):
         "current": plan_for(request.user),
         "plans": PLANS,
         "hosted": settings.HOSTED,
+        "privatePreview": bool(settings.SIGNUP_CODE),
+        "checkoutEnabled": bool(billing.checkout_urls()),
         "emailVerified": is_email_verified(request.user) if request.user.is_authenticated else None,
     }
     return render(request, "index.html", {"access": access})

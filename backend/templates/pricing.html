@@ -2,7 +2,7 @@
 {% block title %}Pricing · Indexleaf{% endblock %}
 {% block content %}
 <section class="site-hero">
-  <span class="site-badge{% if not live_billing %} draft{% endif %}">{% if live_billing %}Subscriptions open{% else %}Billing preview — not charging yet{% endif %}</span>
+  <span class="site-badge{% if not live_billing or sandbox_billing %} draft{% endif %}">{% if sandbox_billing %}Test checkout only — no real charges{% elif live_billing %}Subscriptions open{% else %}Billing preview — not charging yet{% endif %}</span>
   <h1>Simple 30-day plans for every researcher</h1>
   <p>Start free with full side-by-side comparison, note-taking, online search, and systematic review exports. Upgrade only when your library grows or you need printable consolidated reports.</p>
 </section>
@@ -154,5 +154,5 @@
     </tbody>
   </table>
 </div>
-<p style="font-size:.88rem;color:var(--muted)">{% if live_billing %}Prices are billed per 30-day cycle.{% else %}Planned launch prices per 30-day cycle. Live checkout is disabled until payment provider setup and testing are complete.{% endif %}</p>
+<p style="font-size:.88rem;color:var(--muted)">{% if sandbox_billing %}Use test payment details only.{% elif live_billing %}Prices are billed per 30-day cycle.{% else %}Planned launch prices per 30-day cycle. Live checkout is disabled until payment provider setup and testing are complete.{% endif %}</p>
 {% endblock %}

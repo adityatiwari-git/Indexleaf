@@ -29,6 +29,7 @@ def _public_context(request):
         "hosted": settings.HOSTED,
         "contact_email": settings.CONTACT_EMAIL,
         "live_billing": bool(urls),
+        "sandbox_billing": bool(urls) and settings.BILLING_PROVIDER == "lemonsqueezy" and settings.LEMONSQUEEZY_TEST_MODE,
         "checkout_url": checkout_url("pro"),
         "checkout_urls": urls,
         "signed_in": request.user.is_authenticated,
@@ -117,34 +118,31 @@ def billing_status(request):
     if selected is None:
         selected = summary["reviewCheckout"] or summary["latestCheckout"]
 
+    # A successful attempt is historical. Access and renewal status come from the
+    # current subscription, including when revisiting an old checkout URL.
     resume_url = ""
-    if attempt_scoped and selected:
+    current = bool(selected and selected.provider == summary["provider"]
+                   and selected.subscription_id and selected.subscription_id == summary["subscriptionId"])
+    if attempt_scoped and selected.status in ("canceled", "expired", "failed", "review"):
         view_state = selected.status
-        if view_state == "pending":
-            base = checkout_url(selected.plan)
-            if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
-                resume_url = build_checkout_url(base, selected.reference, selected.provider)
+    elif summary["checkoutState"] == "renewal_pending":
+        view_state = "renewal_pending"
     elif summary["status"] == "active" and summary["planKey"] in PAID_PLANS:
-        if selected and selected.status == "mismatched":
-            view_state = "mismatched"
-        else:
-            view_state = "confirmed"
-    elif selected and selected.status == "review":
+        view_state = "mismatched" if current and selected.status == "mismatched" else "confirmed"
+    elif summary["reviewCheckout"]:
+        selected = summary["reviewCheckout"]
         view_state = "review"
-    elif selected and selected.status == "pending":
+    elif summary["pendingCheckout"]:
+        selected = summary["pendingCheckout"]
         view_state = "pending"
         base = checkout_url(selected.plan)
         if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
             resume_url = build_checkout_url(base, selected.reference, selected.provider)
+    elif summary["status"] in ("paused", "past_due", "pending"):
+        view_state = summary["status"]
     elif selected and selected.status in ("canceled", "expired", "failed"):
         view_state = selected.status
-    elif summary["status"] == "past_due":
-        view_state = "past_due"
-    elif summary["status"] == "paused":
-        view_state = "paused"
-    elif summary["status"] == "pending":
-        view_state = "pending"
-    elif summary["status"] == "canceled":
+    elif summary["status"] in ("canceled", "expired"):
         view_state = "subscription_canceled"
     elif not summary["liveBillingEnabled"] and summary["status"] in ("free", "preview"):
         view_state = "disabled"

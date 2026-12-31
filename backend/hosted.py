@@ -46,6 +46,8 @@ STORAGES = {
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
 
+# The local launcher prints reset links. A hosted server must never write them to logs.
+EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"
 email_host = os.environ.get("EMAIL_HOST", "").strip()
 if email_host:
     EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
@@ -57,8 +59,12 @@ if email_host:
     EMAIL_TIMEOUT = 15
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", DEFAULT_FROM_EMAIL).strip() or DEFAULT_FROM_EMAIL
 REQUIRE_EMAIL_VERIFICATION = os.environ.get("INDEXLEAF_REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
+if not email_host and REQUIRE_EMAIL_VERIFICATION:
+    raise ImproperlyConfigured("Configure EMAIL_HOST before requiring email verification.")
 BILLING_PROVIDER = os.environ.get("INDEXLEAF_BILLING_PROVIDER", "preview").strip().lower() or "preview"
 BILLING_WEBHOOK_SECRET = os.environ.get("INDEXLEAF_BILLING_WEBHOOK_SECRET", "").strip()
+if BILLING_PROVIDER not in ("preview", "paddle", "razorpay", "lemonsqueezy", "custom"):
+    raise ImproperlyConfigured("Unknown INDEXLEAF_BILLING_PROVIDER.")
 _paddle_tol = os.environ.get("INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE", "5").strip()
 try:
     PADDLE_WEBHOOK_TOLERANCE = int(_paddle_tol)
@@ -72,6 +78,14 @@ CHECKOUT_URLS = {
     "pro": os.environ.get("INDEXLEAF_CHECKOUT_URL_PRO", "").strip(),
     "researcher": os.environ.get("INDEXLEAF_CHECKOUT_URL_RESEARCHER", "").strip(),
 }
+LEMONSQUEEZY_TEST_MODE = os.getenv("INDEXLEAF_LEMONSQUEEZY_TEST_MODE", "") == "1"
+LEMONSQUEEZY_VARIANTS = {
+    tier: os.getenv(f"INDEXLEAF_LEMONSQUEEZY_VARIANT_{tier.upper()}", "").strip()
+    for tier in CHECKOUT_URLS
+}
+_variants = [v for v in LEMONSQUEEZY_VARIANTS.values() if v]
+if len(set(_variants)) != len(_variants) or any(not v.isascii() or not v.isdigit() for v in _variants):
+    raise ImproperlyConfigured("Each Lemon Squeezy tier needs a distinct numeric variant ID.")
 BILLING_PORTAL_URL = os.environ.get("INDEXLEAF_BILLING_PORTAL_URL", "").strip()
 if CHECKOUT_URL and not CHECKOUT_URL.startswith("https://"):
     raise ImproperlyConfigured("INDEXLEAF_CHECKOUT_URL must use https://.")

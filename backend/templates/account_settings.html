@@ -55,6 +55,9 @@
     {% elif billing.checkoutState == "pending" %}
       <p><span class="site-badge draft">Awaiting confirmation</span> Free limits apply until your payment provider confirms activation.</p>
       <p><a href="/account/billing/status/">View billing status</a></p>
+    {% elif billing.checkoutState == "renewal_pending" %}
+      <p>Renewal confirmation needed. Check your existing subscription before paying again.</p>
+      <a class="btn outline" href="/account/billing/status/">Check renewal</a>
     {% elif billing.checkoutState == "paused" %}
       <p><span class="site-badge draft">Subscription paused</span> Free limits apply.</p>
       <div class="site-cta" style="margin-top:8px">

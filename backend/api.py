@@ -101,7 +101,7 @@ def validate_uploads(files, papers):
         pdf.seek(0)
 
 
-def save_preferences(shelf, preferences, plan):
+def save_preferences(shelf, preferences, plan, *, restoring=False):
     # Keep saved projects when an older client changes a view preference.
     previous = {p["id"]: p for p in shelf.preferences.get("projects", [])}
     if "projects" not in preferences and previous:
@@ -110,6 +110,10 @@ def save_preferences(shelf, preferences, plan):
     if len({p["id"] for p in projects}) != len(projects):
         raise serializers.ValidationError("Each project needs its own ID.")
     changed = [p for p in projects if previous.get(p["id"]) != p]
+    # A saved comparison may reference a paper now in Trash or since erased.
+    # The archive keeps the original IDs. Opening still enforces plan and active membership.
+    if restoring:
+        changed = []
     keys = set()
     for project in changed:
         if len(project["paperIds"]) > plan["compare"]:
@@ -130,10 +134,10 @@ def apply_changes(shelf, data, files, plan):
             if not current.update(revision=F("revision") + 1):
                 return Response({"detail": "Your library changed. Reload before saving."}, status=409)
             removing = shelf.papers.filter(key__in=data["remove"])
-            obsolete = [p.document.name for p in removing if p.document]
+            obsolete = list(removing.exclude(document="").values_list("document", flat=True))
             removing.delete()
             keys = [p["id"] for p in data["papers"]]
-            existing = {p.key: p for p in shelf.papers.filter(key__in=keys)}
+            existing = {p.key: p for p in shelf.papers.filter(key__in=keys).defer("details")}
             # Only new personal records consume slots. Older libraries stay editable.
             additions = sum(key not in existing and not key.startswith("example-") for key in keys)
             if additions:
@@ -144,6 +148,7 @@ def apply_changes(shelf, data, files, plan):
                         "code": "paper_limit",
                     })
 
+            inserts, updates = [], []
             for details in data["papers"]:
                 key = details["id"]
                 paper = existing.get(key) or Paper(library=shelf, key=key)
@@ -155,8 +160,16 @@ def apply_changes(shelf, data, files, plan):
                         obsolete.append(paper.document.name)
                     paper.document.save("paper.pdf", files[key], save=False)
                     if not getattr(default_storage, "transactional", False):
-                        created.append(paper.document)
-                paper.save()
+                        created.append(paper.document.name)
+                (updates if key in existing else inserts).append(paper)
+
+            # Files were saved explicitly above. Batch rows inside the same revision transaction.
+            if inserts:
+                Paper.objects.bulk_create(inserts, batch_size=200)
+            if len(updates) == 1:
+                updates[0].save(update_fields=["details", "document"])
+            elif updates:
+                Paper.objects.bulk_update(updates, ["details", "document"], batch_size=100)
 
             if "settings" in data:
                 save_preferences(shelf, data["settings"], plan)
@@ -165,8 +178,8 @@ def apply_changes(shelf, data, files, plan):
                 schedule_removal(old)
     except Exception:
         # File storage isn't rolled back by the database.
-        for file in created:
-            file.delete(save=False)
+        for name in created:
+            schedule_removal(name)
         raise
     return Response({"revision": data["revision"] + 1})
 
@@ -212,7 +225,8 @@ def library(request):
     check_tab(request)
     shelf, _ = Library.objects.get_or_create(owner=request.user)
     if request.method == "GET":
-        papers = [dict(p.details, pdf=bool(p.document)) for p in shelf.papers.all()]
+        rows = shelf.papers.order_by("id").values_list("details", "document").iterator(chunk_size=100)
+        papers = [dict(details, pdf=bool(document)) for details, document in rows]
         return Response({"settings": shelf.preferences, "papers": papers, "revision": shelf.revision})
     try:
         payload = json.loads(request.data.get("changes", ""))
@@ -228,7 +242,7 @@ def library(request):
 @api_view(["GET"])
 def document(request, key):
     check_tab(request)
-    paper = get_object_or_404(Paper, library__owner=request.user, key=key)
+    paper = get_object_or_404(Paper.objects.only("document"), library__owner=request.user, key=key)
     if not paper.document:
         raise Http404
     try:

@@ -182,3 +182,75 @@ test("Reviews UI renders sidebar entry, next action, conflict recovery, and esca
   assert.match(html, /Copy my JSON/)
   assert.equal(nextAction(createExampleReview()).tab, "report")
 })
+
+test("Keep both survives backup remapping and does not hide unrelated similar titles", () => {
+  const rv = addSearchRun(createReview({title:"Kept pair"}), {
+    papers: Array.from({length:3}, () => ({title:"A shared publication title"}))
+  })
+  const all = findReviewDuplicates(rv)
+  rv.dismissedPairs = [all[0].id]
+  const restored = restoreReviewBackup(exportReviewBackup(rv))
+  assert.equal(findReviewDuplicates(restored).length, 2)
+  assert.deepEqual(restored.dismissedPairs, [restored.records.slice(0,2).map(r => r.id).sort().join("|")])
+})
+
+test("a PICO-only change flags decisions and saves the structured criteria history", () => {
+  const rv = createExampleReview()
+  const changed = updateCriteria(rv, { structured: {population:"First-year students"} })
+  assert.ok(computeFlow(changed).flaggedCount > 0)
+  assert.deepEqual(changed.criteriaHistory.at(-1).fields, ["structured"])
+  assert.equal(changed.criteriaHistory.at(-1).structured.population, "First-year students")
+  assert.equal(nextAction(changed, computeFlow(changed), 0).filter, "flagged")
+})
+
+test("relinking one report preserves the remaining study across JSON round-trips", () => {
+  const rv = createExampleReview()
+  const ids = computeFlow(rv).ids.includedReports
+  const grouped = linkReportsToStudy(rv, ids.slice(0, 3), "First group")
+  const relinked = linkReportsToStudy(grouped, ids.slice(2), "Second group")
+  assert.equal(relinked.studies.length, 2)
+  assert.equal(computeFlow(restoreReviewBackup(exportReviewBackup(relinked))).includedStudies, 2)
+})
+
+test("contradictory legacy full-text data never counts unavailable reports twice", () => {
+  const rv = createExampleReview()
+  const missing = rv.records.find(r => r.retrievalStatus === "unavailable")
+  missing.ftDecision = "include"
+  missing.title = "Unavailable report marker"
+  const f = computeFlow(rv)
+  assert.equal(f.ftAssessed, 6)
+  assert.equal(f.includedReports, 4)
+  assert.doesNotMatch(exportEvidenceCsv(rv), /Unavailable report marker/)
+  const record = rv.records.find(r => r.ftDecision === "include" && r.id !== missing.id)
+  const pending = setRetrievalStatus(rv, record.id, "sought")
+  assert.equal(nextAction(pending, computeFlow(pending), 0).stage, "ft")
+})
+
+test("PDF references without attachments stay PDF references in evidence and CSV", () => {
+  const rv = createExampleReview()
+  const id = computeFlow(rv).ids.includedReports[0]
+  const updated = saveEvidence(rv, id, {sourceType:"pdf", sourcePage:34})
+  const html = reviewWorkspacePage({review:updated, papers:[], revTab:"evidence", revStudyPick:[]})
+  assert.match(html, /PDF p.34/)
+  assert.match(exportEvidenceCsv(saveEvidence(updated, id, {sourcePage:null})), /PDF \(page unspecified\)/)
+})
+
+test("large review views are bounded while evidence CSV keeps all reports", () => {
+  const rv = addSearchRun(createReview({title:"Bulk library"}), {
+    papers: Array.from({length:5000}, () => ({title:"Identical imported work"}))
+  })
+  assert.equal(findReviewDuplicates(rv).length, 300)
+  rv.records.forEach((record, i) => {
+    record.taDecision = record.ftDecision = "include"
+    rv.evidence[record.id] = {fields:{method:"Method " + i, outcome:"Outcome " + i}}
+  })
+  const {evidenceMap} = reviewAnalytics(rv)
+  assert.equal(evidenceMap.truncated, true)
+  assert.equal(evidenceMap.matrix.length, 50)
+  assert.equal(evidenceMap.matrix[0].cells[0].count, 1)
+  assert.equal(evidenceMap.matrix[0].cells.length, 50)
+  const html = reviewWorkspacePage({review:rv, papers:[], revTab:"evidence", revEvidencePage:99})
+  assert.match(html, /Reports 4951–5000 of 5000/)
+  assert.equal((html.match(/data-rev-study=/g) || []).length, 50)
+  assert.match(exportEvidenceCsv(rv), /Method 4999/)
+})

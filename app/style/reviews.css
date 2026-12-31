@@ -48,6 +48,7 @@
 .rev-form label {display:block;margin-bottom:13px;font-size:.91rem;font-weight:600}
 .rev-form input,.rev-form textarea,.rev-form select {width:100%;border:1px solid #d5ded9;border-radius:8px;padding:9px 11px;margin-top:5px;background:#fff;font-size:.95rem;font-weight:400}
 .rev-form textarea {resize:vertical;min-height:66px;line-height:1.5}
+.rev-two[hidden] {display:none}
 .rev-two {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 
 /* Search log & duplicates */

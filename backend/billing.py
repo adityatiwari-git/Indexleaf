@@ -56,6 +56,8 @@ def checkout_url(plan="pro"):
     tier = str(plan or "pro").strip().lower()
     if tier not in PAID_PLANS:
         return ""
+    if provider == "lemonsqueezy" and not settings.LEMONSQUEEZY_VARIANTS.get(tier):
+        return ""
     tier_urls = getattr(settings, "CHECKOUT_URLS", {}) or {}
     candidate = tier_urls.get(tier) or (settings.CHECKOUT_URL if tier == "pro" else "")
     return _safe_https_url(candidate)
@@ -122,6 +124,10 @@ def checkout_eligibility(user, now=None):
     if sub and sub.provider not in ("", "preview"):
         if sub.status == "active" and subscription_active(sub):
             return {"state": "active", "canStart": False, "pendingSession": None, "reviewSession": review, "subscription": sub}
+        if sub.status == "active" and has_external_subscription(sub):
+            # Our access window ended, but the provider has not confirmed cancellation.
+            return {"state": "renewal_pending", "canStart": False, "pendingSession": None,
+                    "reviewSession": review, "subscription": sub}
         if sub.status in ("paused", "past_due", "pending"):
             return {"state": sub.status, "canStart": False, "pendingSession": None, "reviewSession": review, "subscription": sub}
     if review:
@@ -364,6 +370,8 @@ def _normalize_lemonsqueezy(payload):
     ).strip()[:120]
     return {
         "provider": "lemonsqueezy",
+        "variant_id": str(attrs.get("variant_id") or "").strip(),
+        "test_mode": attrs.get("test_mode"),
         "occurred_at": attrs.get("updated_at"),
         "raw_status": attrs.get("status"),
         "grace_end": attrs.get("ends_at") if raw_event != "subscription_expired" else None,
@@ -453,6 +461,7 @@ def billing_summary(user):
         "planKey": plan_key,
         "plan": PLANS[plan_key],
         "provider": sub.provider if sub else settings.BILLING_PROVIDER,
+        "subscriptionId": sub.subscription_id if sub else "",
         "status": "preview" if group_preview else status,
         "groupPreview": group_preview,
         "currentPeriodEnd": sub.current_period_end if sub else None,
@@ -475,7 +484,7 @@ def billing_summary(user):
 def _record_unmatched(event, reason, *, checkout_session=None, mark_review=False, event_time=None):
     """Record a minimal non-PII reconciliation entry, deduplicate replays, and flag review when needed."""
     _, created = BillingEvent.objects.get_or_create(
-        event_id=event["event_id"], defaults={"provider": event["provider"], "event_type": event["event_type"]}
+        provider=event["provider"], event_id=event["event_id"], defaults={"event_type": event["event_type"]}
     )
     if not created:
         return JsonResponse({"ok": True, "duplicate": True})
@@ -492,9 +501,8 @@ def _record_unmatched(event, reason, *, checkout_session=None, mark_review=False
     )
     if not existing_same:
         UnmatchedBillingEvent.objects.get_or_create(
-            event_id=event["event_id"],
+            provider=event["provider"], event_id=event["event_id"],
             defaults={
-                "provider": event["provider"],
                 "event_type": event["event_type"],
                 "subscription_id": sub_id,
                 "account_ref": account_ref,
@@ -547,22 +555,23 @@ def resolve_checkout_review(reference, resolution, *, note="", period_end=None):
         return session
 
     previous = Subscription.objects.select_for_update().filter(user=user).first()
-    if previous and (
-        (previous.status == "active" and subscription_active(previous))
-        or previous.status in ("paused", "past_due", "pending")
-    ):
+    if not session.subscription_id or session.plan not in PAID_PLANS:
+        raise ValueError("A verified paid tier and provider subscription ID are required.")
+    if Subscription.objects.filter(provider=session.provider, subscription_id=session.subscription_id).exclude(user=user).exists():
+        raise ValueError("The subscription is already linked to another account.")
+    if has_external_subscription(previous):
         raise ValueError("User already has a current subscription; release the conflicting attempt instead.")
 
     end = _parse_iso(period_end) if period_end else (timezone.now() + timedelta(days=30))
-    if not end:
-        raise ValueError("Invalid period_end timestamp.")
+    if not end or end <= timezone.now():
+        raise ValueError("Provide a future period_end timestamp.")
     Subscription.objects.update_or_create(
         user=user,
         defaults={
             "provider": session.provider,
-            "customer_id": previous.customer_id if previous else "",
-            "subscription_id": session.subscription_id or (previous.subscription_id if previous else ""),
-            "plan": session.plan if session.plan in PAID_PLANS else "pro",
+            "customer_id": "",
+            "subscription_id": session.subscription_id,
+            "plan": session.plan,
             "status": "active",
             "current_period_end": end,
             "cancel_at_period_end": False,
@@ -584,7 +593,7 @@ def billing_webhook(request):
     or signature / Paddle timestamp is invalid (403).
     """
     secret = settings.BILLING_WEBHOOK_SECRET
-    if not secret:
+    if not secret or settings.BILLING_PROVIDER == "preview":
         return JsonResponse({"detail": "Billing webhooks are not configured."}, status=503)
 
     provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
@@ -606,12 +615,21 @@ def billing_webhook(request):
         return JsonResponse({"detail": "Invalid provider event."}, status=400)
     if not event["event_id"] or event["event_type"] not in VALID_EVENTS:
         return JsonResponse({"detail": "Missing event ID or unsupported event."}, status=400)
+    if event["provider"] == "lemonsqueezy" and event.get("test_mode") is not settings.LEMONSQUEEZY_TEST_MODE:
+        return JsonResponse({"detail": "Billing environment does not match this event."}, status=400)
     event_time = _parse_iso(event.get("occurred_at"))
     if event.get("occurred_at") and not event_time:
         return JsonResponse({"detail": "Invalid event time."}, status=400)
     if event["current_period_end"] and not _parse_iso(event["current_period_end"]):
         return JsonResponse({"detail": "Invalid subscription period."}, status=400)
-    return apply_event(event, event_time)
+    try:
+        return apply_event(event, event_time)
+    except IntegrityError:
+        # Two first-purchase callbacks can race while locking different account rows.
+        if event["subscription_id"] and Subscription.objects.filter(
+                provider=event["provider"], subscription_id=event["subscription_id"]).exists():
+            return apply_event(event, event_time)
+        raise
 
 
 def subscription_state(event, previous):
@@ -686,13 +704,23 @@ def apply_event(event, event_time):
         if account_ref else None
     )
 
-    is_activation = event["event_type"] == "subscription.activated"
+    if linked and linked.user_id != user.pk:
+        return _record_unmatched(event, "account_mismatch")
+    if not checkout_session and not linked:
+        return _record_unmatched(event, "unknown_checkout_ref")
+    is_activation = event["event_type"] == "subscription.activated" or (
+        event["event_type"] == "subscription.updated" and str(event.get("raw_status")).lower() in
+        {"active", "trialing", "on_trial"}
+    )
+    if not key:
+        return _record_unmatched(event, "missing_subscription_id", checkout_session=checkout_session,
+                                 mark_review=is_activation, event_time=event_time)
     if checkout_session:
         if checkout_session.provider not in ("", "preview") and checkout_session.provider != provider:
             return _record_unmatched(event, "provider_mismatch", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
         if checkout_session.subscription_id and key and checkout_session.subscription_id != key:
             return _record_unmatched(event, "conflicting_checkout_ref", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
-        if event["plan"] and event["plan"] != checkout_session.plan:
+        if not linked and event["plan"] and event["plan"] != checkout_session.plan:
             return _record_unmatched(event, "plan_mismatch", checkout_session=checkout_session, mark_review=is_activation, event_time=event_time)
         if not linked:
             if checkout_session.status == "pending" and (
@@ -711,8 +739,7 @@ def apply_event(event, event_time):
 
     previous = Subscription.objects.select_for_update().filter(user=user).first()
     if previous and (previous.provider != provider or (key and previous.subscription_id and previous.subscription_id != key)):
-        current_active = (previous.status == "active" and subscription_active(previous)) or previous.status in ("past_due", "paused", "pending")
-        if current_active:
+        if has_external_subscription(previous):
             return _record_unmatched(
                 event,
                 "competing_subscription",
@@ -721,8 +748,29 @@ def apply_event(event, event_time):
                 event_time=event_time,
             )
 
+    if not linked and checkout_session and checkout_session.status in ("failed", "confirmed", "mismatched"):
+        return _record_unmatched(event, "closed_checkout_ref", checkout_session=checkout_session,
+                                 mark_review=is_activation, event_time=event_time)
+
+    # Only the subscription's provider-issued variant identifies the product purchased.
+    # A custom field or the tier selected before redirect cannot prove that purchase.
+    if provider == "lemonsqueezy":
+        variant = event.get("variant_id", "")
+        product = next((tier for tier, value in settings.LEMONSQUEEZY_VARIANTS.items()
+                        if value and str(value) == variant and tier in PAID_PLANS), None)
+        status, end, _ = subscription_state(event, linked)
+        if status in ("active", "pending") and (
+            not product or (not linked and checkout_session.plan != product)
+        ):
+            return _record_unmatched(event, "plan_mismatch", checkout_session=checkout_session,
+                                     mark_review=status == "active", event_time=event_time)
+        if status == "active" and not end:
+            return _record_unmatched(event, "missing_period_end", checkout_session=checkout_session,
+                                     mark_review=True, event_time=event_time)
+        event["plan"] = product or (linked.plan if linked else checkout_session.plan)
+
     _, created = BillingEvent.objects.get_or_create(
-        event_id=event["event_id"], defaults={"provider": provider, "event_type": event["event_type"]}
+        provider=provider, event_id=event["event_id"], defaults={"event_type": event["event_type"]}
     )
     if not created:
         return JsonResponse({"ok": True, "duplicate": True})
@@ -770,7 +818,9 @@ def apply_event(event, event_time):
         return JsonResponse({"ok": True, "event_type": event["event_type"], "checkoutStatus": checkout_session.status})
 
     allowed_plans = ("free", *PAID_PLANS)
-    if checkout_session:
+    if provider == "lemonsqueezy" and event["plan"] in allowed_plans:
+        plan = event["plan"]
+    elif checkout_session:
         plan = checkout_session.plan if checkout_session.plan in allowed_plans else "free"
     elif event["plan"] in allowed_plans:
         plan = event["plan"]

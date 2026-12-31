@@ -161,6 +161,33 @@ class AccountSettingsExportDeleteTests(TransactionTestCase):
         self.assertEqual(before, set(Path(self.dir.name).rglob("*.pdf")))
         self.assertEqual(self.restore(b"not a ZIP").status_code, 400)
 
+    def test_restore_preserves_comparisons_with_trashed_and_erased_papers(self):
+        trash = dict(paper("Trashed"), id=str(uuid4()))
+        erased = dict(paper("Erased"), id=str(uuid4()))
+        project = {"id": str(uuid4()), "name": "Archive",
+                   "paperIds": [KEY, trash["id"], erased["id"]], "phrase": "sample"}
+        prefs = {"view": "grid", "sample": False, "ignored": [], "sampleFolders": [],
+                 "myFolders": [], "projects": [project]}
+        self.assertEqual(change(self.a, papers=[paper("Keep"), trash, erased], settings=prefs).status_code, 200)
+        self.assertEqual(change(self.a, 1, papers=[dict(trash, trashed=True)], remove=[erased["id"]]).status_code, 200)
+        self.assertContains(self.restore(self.export()), "Library restored")
+        data = self.b.get("/api/library/").json()
+        self.assertEqual(data["settings"]["projects"], [project])
+        self.assertEqual({p["id"]: p["trashed"] for p in data["papers"]}, {KEY: False, trash["id"]: True})
+
+    def test_rolled_back_upload_is_queued_when_external_delete_fails(self):
+        bad_project = {"id": str(uuid4()), "name": "Missing", "paperIds": [KEY, str(uuid4())], "phrase": ""}
+        prefs = {"view": "grid", "sample": False, "ignored": [], "sampleFolders": [],
+                 "myFolders": [], "projects": [bad_project]}
+        with patch.object(default_storage, "delete", side_effect=OSError("offline")):
+            result = change(self.a, papers=[paper("First")], uploads={KEY: pdf()}, settings=prefs)
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(Paper.objects.filter(key=KEY).exists())
+        pending = PendingDocumentDeletion.objects.get()
+        self.assertTrue(default_storage.exists(pending.name))
+        call_command("retry_pdf_deletions", stdout=io.StringIO())
+        self.assertFalse(default_storage.exists(pending.name))
+
     def test_unavailable_attachment_does_not_offer_partial_backup(self):
         change(self.a, papers=[paper("First")], uploads={KEY: pdf()})
         with patch.object(default_storage, "open", side_effect=OSError("unavailable")):

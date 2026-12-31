@@ -78,9 +78,10 @@ export function planPanel(state, reason = "") {
     </table></div>
     <small>Samples are free. Papers in Trash count until you delete them permanently.</small>
     <div class="pro-preview">
-      <b>30-day plans · Preview</b>
+      <b>30-day plans${state.access.checkoutEnabled ? "" : " · Preview"}</b>
       <span>${esc(summaryPrices)} per 30 days</span>
-      <small>${paid.includes(current) ? "Preview access is active. No billing." : "Live subscriptions are not open yet."}</small>
+      <small>${state.email ? "Check Account settings for your current subscription status." :
+        state.access.checkoutEnabled ? "See Pricing for available plans." : "New subscriptions are currently closed."}</small>
     </div>
     ${state.email
       ? (used < total ? button("copy-guest","Copy guest papers","Files","outline") : button("close","Back to library","","outline"))
@@ -103,7 +104,7 @@ export function copyForm(papers, remaining, hosted = false) {
   if (!papers.length) return "<p>No new guest papers in this browser. Samples, Trash and papers already copied are skipped.</p>"
   const max = Math.min(remaining, 30)
   return `<form id="copy-form">
-    <p>Copy papers, attached PDFs and notes ${hosted ? "to the test server" : "into this local account"}. The originals stay in this browser.</p>
+    <p>Copy papers, attached PDFs and notes ${hosted ? "to your hosted account" : "into this local account"}. The originals stay in this browser.</p>
     <div class="copy-list">${papers.map(p => `<label>
       <input type="checkbox" name="papers" value="${esc(p.id)}" ${papers.length <= max ? "checked" : ""}>
       <span>${esc(p.title)}<small>${p.pdf ? "PDF · " : ""}${esc(cite(p))}</small></span></label>`).join("")}</div>

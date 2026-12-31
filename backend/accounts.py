@@ -55,6 +55,8 @@ def record_attempt(request, scope, window=300):
 
 def deliver(**message):
     # An unavailable SMTP backend must not invalidate an already committed registration.
+    if settings.EMAIL_BACKEND == "django.core.mail.backends.dummy.EmailBackend":
+        return False
     try:
         if send_mail(**message):
             return True

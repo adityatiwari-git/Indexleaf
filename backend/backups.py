@@ -103,12 +103,6 @@ def restore_review(archive, key, shelf):
     title = validate_review_data(data)
     if payload["format"] != BACKUP_FORMAT or data["id"] != key:
         raise BackupError("Review identity does not match the manifest.")
-    for field in ("records", "searches", "studies", "occurrences", "decisionHistory"):
-        items = data.get(field, [])
-        if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
-            raise BackupError("Invalid review records.")
-    if not isinstance(data.get("evidence", {}), dict):
-        raise BackupError("Invalid evidence table.")
     Review.objects.create(library=shelf, key=key, title=title, data=data,
                           is_example=key.startswith("example-review-"), revision=1)
 
@@ -128,6 +122,7 @@ def restore_archive(user, upload):
             shelf.preferences = {}
             for key in reviews:
                 restore_review(archive, key, shelf)
+            papers = []
             for details in data["papers"]:
                 key = details["id"]
                 paper = Paper(library=shelf, key=key, details=details)
@@ -137,8 +132,9 @@ def restore_archive(user, upload):
                         raise BackupError("Invalid PDF attachment.")
                     paper.document.save("paper.pdf", ContentFile(pdf), save=False)
                     created.append(paper.document.name)
-                paper.save()
-            save_preferences(shelf, data["settings"], plan)
+                papers.append(paper)
+            Paper.objects.bulk_create(papers, batch_size=200)
+            save_preferences(shelf, data["settings"], plan, restoring=True)
             shelf.revision += 1
             shelf.save(update_fields=["revision"])
     except Exception:

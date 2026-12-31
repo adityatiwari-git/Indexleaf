@@ -8,8 +8,8 @@ export function citation(source) {
   const title = pick("title", "articletitle", "ti", "t1", "documenttitle")
   if (!title) return null
   const year = pick("year", "py", "publicationyear", "dp", "date", "y1")
-  const tagged = [source.aid, source.lid].map(tidy).find(value => value.includes("10."))
-  const doi = pick("doi", "do") || tagged?.match(/10\.\d{4,9}\/\S+/)?.[0]
+  const tagged = [source.aid, source.lid].map(tidy).join(" ")
+  const doi = pick("doi", "do") || tagged.match(/10\.\d{4,9}\/\S+/)?.[0]
   return {
     title, authors: pick("authors", "author", "fau", "au", "a1"),
     year: year.match(/\b(?:1[5-9]|20|21)\d{2}\b/)?.[0] || "",
@@ -89,7 +89,10 @@ function bibtex(text) {
           if (entry[i] === "}" && --depth === 0) break
         } else if (open === '"' ? entry[i] === '"' : /[,})]/.test(entry[i])) break
       }
-      row[match[1].toLowerCase()] = entry.slice(start, i).replace(/[{}]/g, "")
+      row[match[1].toLowerCase()] = entry.slice(start, i)
+        .replace(/\\textbackslash\{\}|\\textasciitilde\{\}|\\textasciicircum\{\}|\\[{}%$&#_]|[{}]/g,
+          token => ({"\\textbackslash{}":"\\", "\\textasciitilde{}":"~", "\\textasciicircum{}":"^"})[token]
+            ?? (token.startsWith("\\") ? token.slice(1) : ""))
       fields.lastIndex = i + 1
     }
     if (row.author) row.author = row.author.split(/\s+and\s+/i).join("; ")
@@ -130,6 +133,29 @@ export function toRis(papers) {
     }
     return lines.join("\r\n") + "\r\nER  -\r\n"
   }).join("\r\n")
+}
+
+// Derive citation keys from metadata and number repeated keys within each export.
+// Use only bibliographic fields, never notes, storage keys or local filenames.
+export function toBibtex(papers) {
+  const used = new Map()
+  const special = { "\\": "\\textbackslash{}", "~": "\\textasciitilde{}", "^": "\\textasciicircum{}" }
+  const escape = value => tidy(value).replace(/[\\{}%$&#_~^]/g, c => special[c] || "\\" + c)
+  return papers.map(p => {
+    const author = String(p.authors || "").split(/[;,]/)[0].trim().split(/\s+/).at(-1)
+    const slug = [author, p.year, p.title].join("").normalize("NFKD").replace(/[^a-zA-Z0-9]/g, "").slice(0, 40)
+    const base = slug || "Indexleaf"
+    const count = (used.get(base) || 0) + 1
+    used.set(base, count)
+    const key = count === 1 ? base : `${base}-${count}`
+    const fields = {
+      title: p.title, author: (p.authors || "").split(";").map(tidy).filter(Boolean).join(" and "),
+      journal: p.journal, year: p.year, doi: p.doi, pmid: p.pmid, openalex: p.openalex, abstract: p.abstract
+    }
+    const lines = Object.entries(fields).filter(([, value]) => tidy(value))
+      .map(([name, value]) => `  ${name} = {${escape(value)}}`)
+    return `@${p.journal ? "article" : "misc"}{${key},\n${lines.join(",\n")}\n}`
+  }).join("\n\n") + "\n"
 }
 
 // Recreate only recognized fields. Imported IDs and file references are never reused.

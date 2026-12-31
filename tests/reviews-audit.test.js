@@ -209,7 +209,8 @@ test("Bug 2b: conflict (409) and stale response after reload never overwrite new
       revConflict: false
     }
     const notices = []
-    const ctx = { state, render() {}, renderContent() {}, notify: m => notices.push(m), report() {}, showPlans() {} }
+    let redraws = 0
+    const ctx = { state, render() {}, renderContent() { redraws++ }, notify: m => notices.push(m), report() {}, showPlans() {} }
 
     // 409 conflict keeps unsaved edits.
     globalThis.fetch = async () => Response.json({ detail: "Conflict" }, { status: 409 })
@@ -219,6 +220,8 @@ test("Bug 2b: conflict (409) and stale response after reload never overwrite new
     assert.equal(state.revConflict, true)
     assert.equal(state.revSaveStatus, "error")
     assert.equal(state.review.title, "Unsaved local title")
+    assert.equal(redraws, 1, "the server response must leave the next draft in the form")
+    assert.match(env.pill.innerHTML, /rev-copy-unsaved/)
 
     // Reloading supersedes any in-flight save from before the reload.
     const late = deferred()

@@ -164,6 +164,10 @@ export function connectSearch(dialog, {library, remaining, destination, search, 
     saving = true
     updateCount()
     try { await save(papers, lastMeta) }
+    catch (error) {
+      status.classList.add("search-error")
+      status.textContent = error.message || "Could not add papers. Try again."
+    }
     finally { saving = false; updateCount() }
   })
   dialog.addEventListener("close", () => current?.abort(), {once:true})

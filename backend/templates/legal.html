@@ -28,7 +28,8 @@
     <h2>Acceptable use</h2>
     <p>Do not attempt to access other users' libraries, bypass upload limits, automate excessive requests against online search providers, or upload unlawful content.</p>
     <h2>Subscriptions &amp; cancellation</h2>
-    <p>Paid plans are currently in preview mode and no charges are collected in this build. When live billing opens, you will be able to cancel anytime and export your data before closing your account.</p>
+    {% if not live_billing %}<p>New subscriptions are currently closed.</p>{% endif %}
+    <p>Manage or cancel a subscription with your payment provider. Deleting your Indexleaf account does not cancel external charges. Export your data before closing an account.</p>
   {% endif %}
   {% if contact_email %}
     <h2>Contact</h2>

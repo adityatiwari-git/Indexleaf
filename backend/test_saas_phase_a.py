@@ -1,6 +1,7 @@
 """Tests for Phase A SaaS auth (email verification, password reset) and private S3/R2 storage."""
 import io
 import re
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
@@ -153,3 +154,39 @@ class S3DocumentStorageTests(TestCase):
             store.open(name, "rb")
         with self.assertRaises(FileNotFoundError):
             store.size(name)
+
+
+class AccountRecoveryTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = Client(enforce_csrf_checks=True)
+
+    @override_settings(REQUIRE_EMAIL_VERIFICATION=True)
+    def test_failed_delivery_preserves_account_and_resend_confirms_it(self):
+        with patch("backend.accounts.send_mail", side_effect=OSError("offline")):
+            response = register(self.client)
+            self.assertContains(response, "Your account was created")
+            self.assertContains(response, "/verify-email/resend/")
+            self.assertEqual(get_user_model().objects.filter(username=EMAIL).count(), 1)
+            self.assertIsNone(self.client.get("/api/session/").json()["id"])
+            self.assertEqual(submit(self.client, "/verify-email/resend/", email=EMAIL).status_code, 200)
+            self.assertEqual(submit(self.client, "/password-reset/", email=EMAIL).status_code, 302)
+        submit(self.client, "/verify-email/resend/", email=EMAIL)
+        self.assertContains(self.client.get(extract_link(mail.outbox[-1].body, "/verify-email/")), "Your email is verified")
+
+    @override_settings(REQUIRE_EMAIL_VERIFICATION=False)
+    def test_zero_deliveries_do_not_block_local_login(self):
+        with patch("backend.accounts.send_mail", return_value=0):
+            self.assertContains(register(self.client), "Resend verification email")
+        self.assertEqual(self.client.get("/api/session/").json()["id"], get_user_model().objects.get(username=EMAIL).pk)
+
+    @override_settings(REGISTRATION_OPEN=False, SIGNUP_CODE="")
+    def test_closed_signup_does_not_affect_login(self):
+        self.assertEqual(self.client.get("/register/").status_code, 403)
+        self.assertEqual(self.client.post("/register/").status_code, 403)
+        self.assertEqual(self.client.get("/login/").status_code, 200)
+
+    @override_settings(REGISTRATION_OPEN=True, SIGNUP_CODE="")
+    def test_public_signup_without_invitation(self):
+        self.assertNotContains(self.client.get("/register/"), "Preview invitation code")
+        self.assertEqual(register(self.client).status_code, 302)

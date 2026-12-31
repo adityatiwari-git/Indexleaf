@@ -2,7 +2,7 @@
 import { esc, button, icon, headline, blank, options, citationLinks } from "./ui.js"
 import {
   EVIDENCE_COLUMNS, EXCLUSION_REASONS, PRISMA_ATTRIBUTION,
-  computeFlow, findReviewDuplicates, prismaFlowSvg, prismaFlowText, reviewAnalytics,
+  computeFlow, partialSearch, findReviewDuplicates, prismaFlowSvg, prismaFlowText, reviewAnalytics,
   screeningQueue
 } from "./review-model.js"
 
@@ -106,7 +106,7 @@ export function newReviewDialog(collections = [], selectedCount = 0) {
     <label>Start with papers
       <select name="seed">
         <option value="empty">Empty review (add searches or papers later)</option>
-        ${selectedCount ? `<option value="selected">Currently selected library papers (${selectedCount})</option>` : ""}
+        ${selectedCount ? `<option value="selected" selected>Currently selected library papers (${selectedCount})</option>` : ""}
         ${collections.map(c => `<option value="folder:${esc(c)}">Collection: ${esc(c)}</option>`).join("")}
       </select>
     </label>
@@ -270,7 +270,7 @@ function searchesTab(rv, flow, dups, state) {
     <td>${s.totalFound !== null && s.totalFound !== undefined ? esc(s.totalFound) : "Unknown"}</td>
     <td>${s.displayedCount !== null && s.displayedCount !== undefined ? esc(s.displayedCount) : "Unknown"}</td>
     <td>${esc(s.importedCount)}</td>
-    <td>${s.partial ? `<span class="rev-badge draft">Partial / unknown</span>` : `<span class="rev-badge">Complete</span>`}</td>
+    <td>${partialSearch(s) ? `<span class="rev-badge draft">Partial / unknown</span>` : `<span class="rev-badge">Complete</span>`}</td>
   </tr>`).join("")
 
   const dupRecords = rv.records.filter(r => r.duplicateOf)
@@ -293,7 +293,7 @@ function searchesTab(rv, flow, dups, state) {
 
   return `<section class="rev-panel">
     <div class="between" style="flex-wrap:wrap;gap:10px;margin-bottom:12px">
-      <div><h2>Search runs (${rv.searches.length})</h2><small>Provider totals, displayed results, imported records, and unique references stay separate. A 10-result preview is never marked complete.</small></div>
+      <div><h2>Search runs (${rv.searches.length})</h2><small>Provider totals, displayed results, imported records, and unique references stay separate. Coverage is complete when all results were displayed and imported.</small></div>
       <div class="row" style="flex-wrap:wrap;gap:8px">
         ${state.email ? button("rev-find-online", "Find papers online", "Search", "outline") : ""}
         ${button("rev-add-library-open", "Add from library", "LibraryBig", "outline")}

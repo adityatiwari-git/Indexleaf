@@ -30,6 +30,12 @@ PRISMA_ATTRIBUTION = (
 BACKUP_FORMAT = "Indexleaf-Review-1"
 
 
+def partial_search(run):
+    total = run.get("totalFound")
+    return (run.get("partial") is True or type(total) is not int or total < 0
+            or run.get("displayedCount") != total or run.get("importedCount") != total)
+
+
 def compute_flow(review):
     """Mirror app/js/review-model.js computeFlow() so server reports never trust client totals."""
     records = review.get("records") or []
@@ -71,12 +77,12 @@ def compute_flow(review):
         warnings.append("Report retrieval totals do not balance.")
     if len(reports_retrieved) != len(included_reports) + len(ft_excluded) + len(ft_unsure) + len(ft_pending):
         warnings.append("Full-text eligibility totals do not balance.")
-    if any(s.get("partial") for s in searches):
-        warnings.append("One or more saved searches are partial or have unknown provider totals.")
+    if any(partial_search(s) for s in searches):
+        warnings.append("Some searches have missing results, selective imports or unknown totals.")
     if flagged:
         warnings.append(f"{flagged} decision{'s' if flagged != 1 else ''} need reconsideration after recent changes.")
-    if not included_reports and screened:
-        warnings.append("Draft: no included reports yet.")
+    if not identified:
+        warnings.append("Add records before completing this review.")
 
     is_draft = bool(warnings or ta_pending or ta_unsure or reports_retrieval_pending or ft_pending or ft_unsure)
     return {
@@ -436,7 +442,7 @@ def review_report(request, key):
         "review": review,
         "flow": flow,
         "svg": svg,
-        "searches": review.get("searches") or [],
+        "searches": [dict(s, partial=partial_search(s)) for s in review.get("searches") or []],
         "evidence_rows": evidence_rows,
         "history": history,
         "attribution": PRISMA_ATTRIBUTION,

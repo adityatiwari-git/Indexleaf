@@ -15,8 +15,10 @@ HOSTED = True
 SECRET_KEY = required("INDEXLEAF_SECRET_KEY")
 if len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 8:
     raise ImproperlyConfigured("Use a long, random INDEXLEAF_SECRET_KEY.")
-SIGNUP_CODE = required("INDEXLEAF_SIGNUP_CODE")
-if len(SIGNUP_CODE) < 12:
+SIGNUP_CODE = os.environ.get("INDEXLEAF_SIGNUP_CODE", "").strip()
+# An omitted invitation secret should neither break startup nor open a private preview.
+REGISTRATION_OPEN = bool(SIGNUP_CODE) or os.environ.get("INDEXLEAF_PUBLIC_SIGNUP") == "1"
+if SIGNUP_CODE and len(SIGNUP_CODE) < 12:
     raise ImproperlyConfigured("Use at least 12 characters for the preview signup code.")
 host = os.environ.get("INDEXLEAF_HOST") or required("RENDER_EXTERNAL_HOSTNAME")
 if any(part in host for part in ("*", "/", ":", " ")) or host.startswith("."):

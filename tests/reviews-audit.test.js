@@ -427,3 +427,80 @@ test("Backup restoration preserves study links inside undo history and reports s
   const svg = prismaFlowSvg(restored)
   assert.match(svg, /decided/i)
 })
+
+test("Back waits for the final evidence write even while the first request is delayed", async () => {
+  const env = setupDom()
+  try {
+    const a = await import("../app/js/review-actions.js")
+    const review = createExampleReview()
+    const state = { review, revRevision: 1, email: "reader@example.test" }
+    const ctx = { state, renderContent() {}, report(error) { throw error } }
+    const delayed = deferred()
+    const saved = []
+    globalThis.fetch = async (_url, opts) => {
+      if (opts?.method !== "PUT") return Response.json({ reviews: [] })
+      const { review, revision } = JSON.parse(opts.body)
+      saved.push(review)
+      if (saved.length === 1) await delayed.promise
+      return Response.json({ review, revision: revision + 1 })
+    }
+    const rec = review.records[0].id
+    const edit = (field, value) => a.handleEvidenceCellChange({ dataset: { evRec: rec, evField: field }, value }, ctx)
+    const writes = [edit("design", "First"), edit("sample", "Second")]
+    const back = a.handleReviewAction("rev-back", null, ctx)
+    assert.ok(state.review)
+    delayed.resolve()
+    await back
+    assert.deepEqual(await Promise.all(writes), [true, true])
+    assert.equal(saved.length, 2)
+    assert.equal(saved[1].evidence[rec].fields.design, "First")
+    assert.equal(saved[1].evidence[rec].fields.sample, "Second")
+    assert.equal(state.review, null)
+  } finally {
+    env.restore()
+  }
+})
+
+test("A failed quiet save provides Retry and keeps the review open until it succeeds", async () => {
+  const env = setupDom()
+  try {
+    const a = await import("../app/js/review-actions.js")
+    const state = { review: createExampleReview(), revRevision: 1, email: "reader@example.test" }
+    const ctx = { state, renderContent() {}, notify() {} }
+    globalThis.fetch = async () => Response.json({detail: "Unavailable"}, {status: 503})
+    await a.persistReview(state, {...state.review, title: "Still here"}, { ...ctx, quiet: true })
+    await a.handleReviewAction("rev-back", null, ctx)
+    assert.equal(state.review.title, "Still here")
+    assert.match(env.pill.innerHTML, /data-do="rev-retry-save"/)
+    globalThis.fetch = async (_url, opts) => Response.json({review: JSON.parse(opts.body).review, revision: 2})
+    await a.handleReviewAction("rev-retry-save", null, ctx)
+    assert.equal(state.revSaveStatus, "saved")
+    assert.equal(state.revRevision, 2)
+  } finally {
+    env.restore()
+  }
+})
+
+test("Search coverage is based on imported counts, even for older backups", async () => {
+  const {createReview, exportSearchesCsv} = await import("../app/js/review-model.js")
+  const empty = createReview({title: "Coverage"})
+  assert.equal(computeFlow(empty).isDraft, true)
+  const run = n => addSearchRun(empty, {source: "Library", totalFound: n, displayedCount: n, papers: [{title: "Reading"}]})
+  const partial = run(10)
+  assert.equal(partial.searches[0].partial, true)
+  partial.searches[0].partial = false
+  const first = partial.records[0].id
+  const screened = decideFullText(decideTitleAbstract(partial, first, "include"), first, "include")
+  assert.equal(computeFlow(screened).isDraft, true)
+  assert.match(exportSearchesCsv(screened), /Yes \(partial/)
+  const full = run(1)
+  assert.equal(computeFlow(decideTitleAbstract(full, full.records[0].id, "exclude")).isDraft, false)
+})
+
+test("New reviews can start from the current selection and legacy account JSON imports notes", async () => {
+  const {newReviewDialog} = await import("../app/js/reviews.js")
+  const {restoreBackup} = await import("../app/js/references.js")
+  assert.match(newReviewDialog([], 2), /value="selected" selected>Currently selected library papers \(2\)/)
+  const legacy = {format: "Indexleaf-Account-Export-1", papers: [{title: "Paper", notes: "Notes"}]}
+  assert.equal(restoreBackup(JSON.stringify(legacy)).papers[0].notes, "Notes")
+})

@@ -135,7 +135,7 @@ export function toRis(papers) {
 // Recreate only recognized fields. Imported IDs and file references are never reused.
 export function restoreBackup(text) {
   const data = JSON.parse(text)
-  if (data.format !== "Indexleaf-1" || !Array.isArray(data.papers)) throw Error("Choose an Indexleaf backup.")
+  if (!["Indexleaf-1", "Indexleaf-Account-Export-1"].includes(data.format) || !Array.isArray(data.papers)) throw Error("Choose an Indexleaf backup.")
   const papers = data.papers.map(input => {
     const p = citation(input)
     if (!p) throw Error("A record in this backup has no title.")

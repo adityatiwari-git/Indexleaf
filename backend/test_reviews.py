@@ -168,3 +168,17 @@ class ReviewApiTests(TestCase):
         self.assertEqual(result["total"], 420)
         self.assertTrue(result["partial"])
         self.assertEqual(len(result["papers"]), 1)
+
+
+class ReviewCompletionTests(TestCase):
+    def test_coverage_recomputed_for_old_backups_and_zero_eligible_studies(self):
+        self.assertTrue(reviews.compute_flow({"records": []})["isDraft"])
+        run = {"totalFound": 10, "displayedCount": 10, "importedCount": 1, "partial": False}
+        review = {"records": [{"id": "one", "taDecision": "exclude"}], "searches": [run]}
+        partial = reviews.compute_flow(review)
+        self.assertTrue(partial["isDraft"])
+        self.assertTrue(partial["warnings"])
+        run.update(totalFound=1, displayedCount=1)
+        self.assertFalse(reviews.compute_flow(review)["isDraft"])
+        run["totalFound"] = None
+        self.assertTrue(reviews.compute_flow(review)["isDraft"])

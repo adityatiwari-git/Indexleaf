@@ -48,9 +48,13 @@ class PlanTests(TestCase):
         access = self.client.get("/").context["access"]
         self.assertEqual(access["current"], "free")
         self.assertEqual([(p["papers"], p["compare"]) for p in access["plans"].values()],
-                         [(3, 2), (30, 4), (500, 20)])
+                         [(3, 2), (30, 4), (75, 6), (500, 20), (2000, 40)])
+        self.set_plan("starter")
+        self.assertEqual(self.client.get("/").context["access"]["current"], "starter")
         self.set_plan("pro")
         self.assertEqual(self.client.get("/").context["access"]["current"], "pro")
+        self.set_plan("researcher")
+        self.assertEqual(self.client.get("/").context["access"]["current"], "researcher")
         self.set_plan("free")
         self.assertEqual(self.client.get("/").context["access"]["current"], "free")
 

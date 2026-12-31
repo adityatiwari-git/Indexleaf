@@ -1217,5 +1217,5 @@ class ProTierSeriesTests(TestCase):
         with zf_mod.ZipFile(buf, "r") as archive:
             parsed, pdfs, reviews = read_manifest(archive, PLANS["researcher"])
         self.assertEqual(len(parsed["papers"]), 600)
-        self.assertEqual(pdfs, [])
+        self.assertEqual(pdfs, set())
         self.assertEqual(reviews, [])

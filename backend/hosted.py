@@ -59,6 +59,13 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", DEFAULT_FROM_EMAIL).st
 REQUIRE_EMAIL_VERIFICATION = os.environ.get("INDEXLEAF_REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
 BILLING_PROVIDER = os.environ.get("INDEXLEAF_BILLING_PROVIDER", "preview").strip().lower() or "preview"
 BILLING_WEBHOOK_SECRET = os.environ.get("INDEXLEAF_BILLING_WEBHOOK_SECRET", "").strip()
+_paddle_tol = os.environ.get("INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE", "5").strip()
+try:
+    PADDLE_WEBHOOK_TOLERANCE = int(_paddle_tol)
+except ValueError as exc:
+    raise ImproperlyConfigured("INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE must be a non-negative integer.") from exc
+if PADDLE_WEBHOOK_TOLERANCE < 0:
+    raise ImproperlyConfigured("INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE must be a non-negative integer.")
 CHECKOUT_URL = os.environ.get("INDEXLEAF_CHECKOUT_URL", "").strip()
 BILLING_PORTAL_URL = os.environ.get("INDEXLEAF_BILLING_PORTAL_URL", "").strip()
 if CHECKOUT_URL and not CHECKOUT_URL.startswith("https://"):

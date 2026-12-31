@@ -47,7 +47,8 @@ textarea {display:block;resize:vertical;min-height:56px}
 .retain,.matrix td {white-space:pre-line}
 .page-toolbar {margin-bottom:19px}
 .reading-text {line-height:1.8;font:1.06rem/1.85 Lora,Georgia,serif;color:var(--ink)}
-#toast:not(:empty) {position:fixed;z-index:11;bottom:24px;left:50%;transform:translateX(-50%);padding:13px 20px;width:max-content;max-width:90vw;box-shadow:0 4px 18px #0017141e;border-radius:10px;color:white;background:#183f34;font-size:.945rem}
+#toast:not(:empty) {position:fixed;z-index:11;bottom:24px;left:50%;transform:translateX(-50%);padding:13px 20px;width:max-content;max-width:90vw;box-shadow:0 4px 18px #0017141e;border-radius:10px;color:white;background:#183f34;font-size:.945rem;animation:il-dialog-in var(--t-fast) var(--ease)}
+#toast.is-error {background:#8c2d23}
 .blank {min-height:380px;display:grid;gap:10px;text-align:center;justify-items:center;align-content:center}
 .blank>svg {color:var(--green);margin-bottom:10px}
 .blank h2 {font:400 1.7rem Lora,serif}

@@ -1,0 +1,62 @@
+{% extends "public_page.html" %}
+{% block title %}Billing status · Indexleaf{% endblock %}
+{% block content %}
+<div style="max-width:640px">
+  <h1 style="margin-bottom:8px">Billing status</h1>
+  <section class="site-card" style="margin-top:18px">
+    {% if view_state == "confirmed" %}
+      <span class="site-badge">Payment confirmed</span>
+      <h2>Pro is active</h2>
+      <p>Your subscription is confirmed for <strong>{{ user.email }}</strong>.{% if billing.currentPeriodEnd %} {% if billing.cancelAtPeriodEnd %}Access ends{% else %}Renews{% endif %} {{ billing.currentPeriodEnd|date:"M j, Y" }}.{% endif %}</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn primary" href="/">Open library</a>
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "mismatched" %}
+      <span class="site-badge">Payment confirmed</span>
+      <h2>Pro is active (different checkout email)</h2>
+      <p>Your payment used <strong>{{ latest_checkout.checkout_email|default:"another email" }}</strong>, which differs from your Indexleaf email <strong>{{ user.email }}</strong>. Your server checkout reference linked the subscription to this account safely.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn primary" href="/">Open library</a>
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "pending" %}
+      <span class="site-badge draft">Pending confirmation</span>
+      <h2>Waiting for your payment provider</h2>
+      <p>We haven't received final confirmation yet. This usually takes a few seconds after checkout completes. Your Free library remains available in the meantime.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn outline" href="/account/billing/status/">Refresh status</a>
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "failed" %}
+      <span class="site-badge warn">Payment incomplete</span>
+      <h2>No upgrade was applied</h2>
+      <p>Your checkout was canceled, failed, or needs an updated payment method. No account data was lost, and your Free limits remain available.</p>
+      <div class="site-cta" style="margin-top:8px">
+        {% if billing.portalUrl %}
+          <a class="btn primary" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a>
+        {% elif billing.liveBillingEnabled %}
+          <a class="btn primary" href="/pricing/">Try again</a>
+        {% endif %}
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% elif view_state == "disabled" %}
+      <span class="site-badge draft">Billing preview</span>
+      <h2>Subscriptions are not open yet</h2>
+      <p>Live billing is currently disabled while provider testing is completed. Planned pricing is ₹39/month in India or US$3/month elsewhere.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn primary" href="/">Back to library</a>
+        <a class="btn outline" href="/pricing/">View plans</a>
+      </div>
+    {% else %}
+      <span class="site-badge">Free plan</span>
+      <h2>No active subscription</h2>
+      <p>Your account is on the Free plan. You can upgrade anytime from Pricing once live billing is active.</p>
+      <div class="site-cta" style="margin-top:8px">
+        <a class="btn outline" href="/pricing/">View plans</a>
+        <a class="btn outline" href="/account/">Account settings</a>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

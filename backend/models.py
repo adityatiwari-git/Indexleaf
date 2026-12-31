@@ -90,3 +90,23 @@ class PendingDocumentDeletion(models.Model):
     """Keep only an opaque storage key until the external store confirms removal."""
     name = models.CharField(max_length=100, primary_key=True)
     requested_at = models.DateTimeField(auto_now_add=True)
+
+
+class CheckoutSession(models.Model):
+    """Server-generated identifier binding a hosted checkout attempt to one user."""
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("confirmed", "Confirmed"),
+        ("failed", "Failed"),
+        ("mismatched", "Email mismatch"),
+    ]
+    reference = models.CharField(max_length=64, unique=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="checkout_sessions", on_delete=models.CASCADE)
+    provider = models.CharField(max_length=40, default="preview")
+    plan = models.CharField(max_length=20, default="pro")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending")
+    checkout_email = models.CharField(max_length=254, blank=True)
+    subscription_id = models.CharField(max_length=120, blank=True)
+    note = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

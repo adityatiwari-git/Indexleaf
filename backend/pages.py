@@ -6,13 +6,13 @@ from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import FileResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from rest_framework.exceptions import ValidationError
 from .accounts import is_email_verified
-from .billing import billing_summary, checkout_url
-from .models import Library, PendingDocumentDeletion
+from .billing import billing_summary, checkout_url, create_checkout_session, has_external_subscription
+from .models import Library, PendingDocumentDeletion, Subscription
 from .backups import BackupError, build_archive, restore_archive
 from .cleanup import schedule_removal
 from .plans import PLANS
@@ -70,6 +70,47 @@ def account_settings(request):
 @never_cache
 @login_required
 @require_POST
+def billing_checkout(request):
+    """Create a server-bound checkout session and redirect to the validated HTTPS provider URL."""
+    _, target = create_checkout_session(request.user)
+    if not target:
+        return redirect("/account/billing/status/?state=disabled")
+    return redirect(target)
+
+
+@never_cache
+@login_required
+@require_safe
+def billing_status(request):
+    """Show server-verified checkout and subscription states without trusting query params."""
+    summary = billing_summary(request.user)
+    latest = summary["latestCheckout"]
+    hint = str(request.GET.get("state") or "").strip().lower()
+
+    if not summary["liveBillingEnabled"] and summary["status"] in ("free", "preview"):
+        view_state = "disabled"
+    elif summary["status"] == "active" and summary["planKey"] == "pro":
+        view_state = "mismatched" if (latest and latest.status == "mismatched") else "confirmed"
+    elif hint in ("failed", "canceled", "cancelled") or (latest and latest.status == "failed"):
+        view_state = "failed"
+    elif summary["status"] == "past_due":
+        view_state = "failed"
+    elif summary["status"] == "pending" or (latest and latest.status == "pending") or hint in ("confirmed", "pending", "success"):
+        view_state = "pending"
+    else:
+        view_state = "disabled" if not summary["liveBillingEnabled"] else "free"
+
+    return render(request, "billing_status.html", {
+        **_public_context(request),
+        "billing": summary,
+        "view_state": view_state,
+        "latest_checkout": latest,
+    })
+
+
+@never_cache
+@login_required
+@require_POST
 def account_export(request):
     try:
         archive = build_archive(request.user)
@@ -118,8 +159,27 @@ def account_delete(request):
     if not user.check_password(request.POST.get("password", "")):
         return account_message(request, "Incorrect password", "Your account was not deleted.", 400)
 
+    sub = Subscription.objects.filter(user=user).first()
+    if has_external_subscription(sub) and request.POST.get("confirm_subscription_cancel") != "yes":
+        return account_message(
+            request,
+            "Subscription confirmation required",
+            "Deleting Indexleaf does not automatically cancel your external subscription. "
+            "Confirm that you understand before closing your account.",
+            400,
+        )
+
     try:
         with transaction.atomic():
+            locked_sub = Subscription.objects.select_for_update().filter(user=user).first()
+            if has_external_subscription(locked_sub) and request.POST.get("confirm_subscription_cancel") != "yes":
+                return account_message(
+                    request,
+                    "Subscription confirmation required",
+                    "Deleting Indexleaf does not automatically cancel your external subscription. "
+                    "Confirm that you understand before closing your account.",
+                    400,
+                )
             shelf = Library.objects.select_for_update().filter(owner=user).first()
             names = list(shelf.papers.exclude(document="").values_list("document", flat=True)) if shelf else []
             for name in names:

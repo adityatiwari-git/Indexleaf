@@ -12,8 +12,9 @@ test("guests see both account options and a guest label", () => {
   assert.match(sidebar(guest), /Guest/)
 })
 
-test("the signed-in library shows the account and uses the POST logout form", () => {
+test("the signed-in library shows the account link and uses the POST logout form", () => {
   const controls = topbar({email:"reader&lab@example.test", search:""})
+  assert.match(controls, /<a class="user-email cut" href="\/account\/"/)
   assert.match(controls, /reader&amp;lab@example.test/)
   assert.match(controls, /type="submit" form="logout-form"/)
   assert.doesNotMatch(controls, /href="\/register\/"/)

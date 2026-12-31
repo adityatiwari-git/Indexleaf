@@ -26,17 +26,34 @@ const dialog = modal.dialog
 let exporting = [], moving = [], importing = false, toastTimer, searchTimer
 let guestChoices = []
 
-function notify(message) {
+function notify(message, isError = false) {
   clearTimeout(toastTimer)
-  $("#toast").textContent = message
-  toastTimer = setTimeout(() => $("#toast").textContent = "", 3700)
+  const toast = $("#toast")
+  toast.classList.toggle("is-error", !!isError)
+  toast.textContent = message
+  toastTimer = setTimeout(() => {
+    toast.textContent = ""
+    toast.classList.remove("is-error")
+  }, isError ? 5200 : 3700)
 }
 
 function showPlans(reason = "") {
   modal.show("Plans and usage", planPanel(state, reason), "plans-dialog")
 }
 
-function checkUpdates(changed, plan = access.current) {
+function syncVerifyNotice(verified = access.emailVerified) {
+  const notice = $("#verify-notice")
+  if (!notice) return
+  if (typeof verified === "boolean") access.emailVerified = verified
+  const dismissed = (() => {
+    try { return sessionStorage.getItem("indexleaf-verify-dismissed") === "1" }
+    catch { return false }
+  })()
+  notice.hidden = !(signedIn && access.emailVerified === false && !dismissed)
+}
+
+function checkUpdates(changed, plan = access.current, emailVerified = access.emailVerified) {
+  syncVerifyNotice(emailVerified)
   if (!changed && plan === access.current) return
   const notice = $("#sync-notice")
   notice.querySelector("span").textContent = changed
@@ -51,7 +68,7 @@ function report(error) {
   console.error(error)
   const message = error.name === "QuotaExceededError"
     ? "Browser storage is full. Export a backup before removing any papers." : error.message
-  if (!dialog.open) return notify(message)
+  if (!dialog.open) return notify(message, true)
   dialog.querySelector(".warning")?.remove()
   const alert = document.createElement("p")
   alert.className = "warning"
@@ -374,6 +391,10 @@ async function act(action, id) {
     case "folder": return go("folder", folders(state)[Number(id)])
     case "guide": return modal.guide(state)
     case "reload-library": return location.reload()
+    case "dismiss-verify":
+      try { sessionStorage.setItem("indexleaf-verify-dismissed", "1") } catch {}
+      syncVerifyNotice()
+      return
     case "plans": return showPlans()
     case "copy-guest": return chooseGuestPapers()
     case "report": return downloadReport()
@@ -623,6 +644,7 @@ try {
   Object.assign(state, await openLibrary(state.plan.papers))
   listen()
   render()
+  syncVerifyNotice()
 } catch (error) {
   $("#content").innerHTML = state.email
     ? '<h1>Library unavailable</h1><p>Check your connection and reload the page.</p><button class="btn outline" form="logout-form">Log out</button>'

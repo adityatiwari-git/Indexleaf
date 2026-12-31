@@ -50,8 +50,13 @@
       <li>Everything in Free</li>
       <li>Consolidated printable comparison &amp; review reports (HTML/PDF print)</li>
     </ul>
-    {% if live_billing and checkout_url %}
-      <a class="btn primary" href="{{ checkout_url }}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">Upgrade to Pro</a>
+    {% if live_billing and checkout_url and signed_in %}
+      <form method="post" action="/account/billing/checkout/" style="margin-top:auto">
+        {% csrf_token %}
+        <button class="btn primary" type="submit" style="width:100%">Upgrade to Pro</button>
+      </form>
+    {% elif live_billing and checkout_url %}
+      <a class="btn primary" href="/login/?next=/pricing/" style="margin-top:auto">Sign in to upgrade</a>
     {% elif signed_in %}
       <a class="btn outline" href="/account/" style="margin-top:auto">Check plan status</a>
     {% else %}

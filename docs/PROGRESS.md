@@ -36,8 +36,22 @@ Branch: `feature/review-workspace` (based on `origin/main` at `2e0ffa5`)
   - Added real **PostgreSQL 16** verification job (`verify-postgres`) to `.github/workflows/test.yml` installing `deploy/requirements.txt` and running `check`, `migrate`, and full `python run.py test`.
   - Added `backend/test_saas_launch.py` and `docs/LAUNCH_CHECKLIST.md`.
 
+- [x] Merged PR #8 (`feature/saas-billing-postgres-ci` → `main` at `dd9af8a`).
+- [x] **PR #9 (`3a59053`, merged on `main`):**
+  - Added full account ZIP export & atomic restore (`backend/backups.py`, `/account/restore/`).
+  - Added durable external PDF deletion retry queue (`PendingDocumentDeletion`, `backend/cleanup.py`, `python run.py retry_pdf_deletions`, migration `0006_reliable_storage_and_billing.py`).
+  - Added `INDEXLEAF_PUBLIC_SIGNUP` / `INDEXLEAF_SIGNUP_CODE` startup fix in `backend/hosted.py`.
+  - Added subscription lifecycle hardening (`last_event_at` stale-event guard, `grace_end`, `pending`/`paused` states, `linked` subscription lookup, `subscription_active()` expiry checks).
+- [x] **Pre-launch hardening pass (`feature/prelaunch-hardening`, based on `3a59053`):**
+  - **External subscription deletion guard:** Prominent warning with provider name, optional management portal link, and required acknowledgement checkbox enforced both client-side and server-side on `POST /account/delete/` while preserving `PendingDocumentDeletion` retries.
+  - **Server-bound checkout sessions:** Added `CheckoutSession` model + migration `0007_checkout_sessions.py`, `POST /account/billing/checkout/`, and `GET /account/billing/status/` (confirmed, email-mismatched, pending, failed, and billing-disabled states; ₹39/month and US$3/month preserved; live billing stays off until configured). Webhook resolution binds strictly via `account_ref` before email fallback and never upgrades another user when checkout email differs.
+  - **Paddle webhook timestamp validation:** Updated `_check_paddle_signature()` to enforce Paddle's official 5-second default tolerance (expired + future timestamps rejected, malformed headers return `400`, multiple `h1` values supported for secret rotation, configurable via `INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE`).
+  - **UX polish:** Linked signed-in email in top bar directly to `/account/`, added subtle dismissible email verification reminder synced with `emailVerified`, added error-aware toast styling, and added form busy/reset feedback on `/account/` respecting `prefers-reduced-motion`.
+  - **Docs & tests:** Updated `README.md`, `ANTIGRAVITY.md`, `docs/PROGRESS.md`, `docs/LAUNCH_CHECKLIST.md`, and `deploy/README.md`, and added regression tests for deletion guards, checkout binding/mismatch/status states, Paddle timestamp checks, and JS top-bar email links.
+
 ## Remaining founder actions to go live
-- [ ] Run local Windows smoke test (`python run.py migrate`, `test`, click through `/welcome/`, `/pricing/`, `/account/`, and **Reviews**).
-- [ ] Provision production hosting (Render/Railway + managed PostgreSQL with daily backups), Cloudflare R2 private bucket, SMTP email, and pick one live payment provider following `docs/LAUNCH_CHECKLIST.md`.
+- [ ] Run local Windows smoke test (`python run.py migrate`, `test`, click through `/welcome/`, `/pricing/`, `/account/`, `/account/billing/status/`, and **Reviews**).
+- [ ] Provision production hosting (Render/Railway + managed PostgreSQL 16 with daily backups), Cloudflare R2 private bucket, SMTP email, and schedule `python run.py retry_pdf_deletions`.
+- [ ] Pick one live payment provider (Razorpay, Lemon Squeezy, or Paddle), pass `account_ref` through checkout metadata/custom data, and test activation, mismatch, pause, retry, cancellation, and expiry in sandbox before setting `INDEXLEAF_CHECKOUT_URL`.
 - [ ] Legal review of draft `/terms/` and `/privacy/` templates + set `INDEXLEAF_CONTACT_EMAIL`.
 - [ ] **Phase C (post-launch):** Grounded citation-backed AI helpers, OCR for scanned PDFs, normalized review tables for >5,000 records, and shared team workspaces.

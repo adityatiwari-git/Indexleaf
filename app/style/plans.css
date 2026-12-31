@@ -1,7 +1,12 @@
 /* Library status and account options */
-#sync-notice:not([hidden]) {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
-  gap:8px 18px;padding:12px var(--pad);background:#edf5ef;border-bottom:1px solid var(--line);font-size:.93rem}
-#sync-notice button {flex:none}
+#sync-notice:not([hidden]),#verify-notice:not([hidden]) {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
+  gap:8px 18px;padding:11px var(--pad);border-bottom:1px solid var(--line);font-size:.9rem;animation:il-fade-in var(--t-view) var(--ease)}
+#sync-notice:not([hidden]) {background:#edf5ef;font-size:.93rem}
+#verify-notice:not([hidden]) {background:#fdf9f0;color:#5c441c}
+#sync-notice button,#verify-notice .notice-actions {flex:none}
+.notice-actions {display:inline-flex;align-items:center;gap:14px}
+.notice-dismiss {color:var(--muted);font-size:.85rem;font-weight:550;padding:2px 4px}
+.notice-dismiss:hover {color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .plan-meter {display:block;width:100%;margin:10px 0 0;padding:10px 9px;color:var(--green);border-radius:9px}
 .plan-meter:hover,.plan-meter:focus-visible {background:#e7f0eb}
 .plan-meter .between {gap:4px;font-size:.88rem}

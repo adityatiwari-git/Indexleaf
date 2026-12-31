@@ -20,7 +20,12 @@ from .models import Library
 @never_cache
 @require_safe
 def home(request):
-    access = {"current": plan_for(request.user), "plans": PLANS, "hosted": settings.HOSTED}
+    access = {
+        "current": plan_for(request.user),
+        "plans": PLANS,
+        "hosted": settings.HOSTED,
+        "emailVerified": is_email_verified(request.user) if request.user.is_authenticated else None,
+    }
     return render(request, "index.html", {"access": access})
 
 
@@ -65,6 +70,8 @@ urlpatterns = [
     path("terms/", pages.terms, name="terms"),
     path("privacy/", pages.privacy, name="privacy"),
     path("account/", pages.account_settings, name="account-settings"),
+    path("account/billing/checkout/", pages.billing_checkout, name="billing-checkout"),
+    path("account/billing/status/", pages.billing_status, name="billing-status"),
     path("account/export/", pages.account_export, name="account-export"),
     path("account/restore/", pages.account_restore, name="account-restore"),
     path("account/delete/", pages.account_delete, name="account-delete"),

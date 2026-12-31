@@ -1,6 +1,7 @@
 import { esc, icon, button, headline, blank, cite, cover } from "./ui.js"
 import { active } from "./library.js"
 import { filterPapers, findInText, noteFields, frequencies, duplicates } from "./analysis.js"
+import { hasReports } from "./plans.js"
 
 export function comparisonSet(state) {
   const papers = active(state)
@@ -56,7 +57,7 @@ export function comparePage(state) {
   }
   const actions = `<div class="compare-actions">
     ${button("choose","Change papers","ListChecks")}
-    ${button("report","Report",state.access?.current === "pro" ? "Download" : "Lock")}
+    ${button("report","Report",hasReports(state.access) ? "Download" : "Lock")}
     ${button("save-project",state.projectId ? "Update project" : "Save project",state.email ? "Save" : "Lock","primary")}
   </div>`
   return headline("Compare", papers.length, actions) +

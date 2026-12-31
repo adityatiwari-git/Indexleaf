@@ -17,7 +17,7 @@ from rest_framework.throttling import UserRateThrottle
 from . import discovery
 from .cleanup import schedule_removal
 from .models import Library, Paper
-from .plans import PLANS, plan_for
+from .plans import PLANS, has_reports, plan_for
 
 MB = 1024 * 1024
 KEY = r"^(?:example-(?:[0-9]|1[01])|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\Z"
@@ -26,7 +26,11 @@ KEY = r"^(?:example-(?:[0-9]|1[01])|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})
 class Project(serializers.Serializer):
     id = serializers.UUIDField(format="hex_verbose")
     name = serializers.CharField(max_length=90)
-    paperIds = serializers.ListField(child=serializers.RegexField(KEY), min_length=2, max_length=20)
+    paperIds = serializers.ListField(
+        child=serializers.RegexField(KEY),
+        min_length=2,
+        max_length=max(item["compare"] for item in PLANS.values()),
+    )
     phrase = serializers.CharField(max_length=160, allow_blank=True)
 
     def validate(self, data):
@@ -266,11 +270,13 @@ def first_excerpt(paper, phrase):
 @parser_classes([MultiPartParser, FormParser])
 def comparison_report(request):
     check_tab(request)
-    if plan_for(request.user) != "pro":
-        raise PermissionDenied("Comparison reports require Pro.")
+    active_plan = plan_for(request.user)
+    if not has_reports(active_plan):
+        raise PermissionDenied("Comparison reports require Pro or Researcher.")
+    limit = PLANS[active_plan]["compare"]
     keys = request.data.getlist("paper")
-    if not 2 <= len(keys) <= PLANS["pro"]["compare"] or len(keys) != len(set(keys)):
-        raise serializers.ValidationError("Select 2 to 20 different papers.")
+    if not 2 <= len(keys) <= limit or len(keys) != len(set(keys)):
+        raise serializers.ValidationError(f"Select 2 to {limit} different papers.")
     papers = Paper.objects.filter(library__owner=request.user, key__in=keys, details__trashed=False)
     records = {p.key: p.details for p in papers}
     if len(keys) != len(records):

@@ -26,8 +26,12 @@ class PublicPagesTests(TestCase):
         self.assertContains(c.get("/welcome/"), "Drop your research papers")
         pricing = c.get("/pricing/")
         self.assertContains(pricing, str(PLANS["free"]["papers"]))
+        self.assertContains(pricing, str(PLANS["starter"]["papers"]))
         self.assertContains(pricing, str(PLANS["pro"]["papers"]))
-        self.assertContains(pricing, "₹39")
+        self.assertContains(pricing, str(PLANS["researcher"]["papers"]))
+        self.assertContains(pricing, "₹19")
+        self.assertContains(pricing, "₹79")
+        self.assertContains(pricing, "₹149")
         self.assertContains(c.get("/terms/"), "Draft template")
         self.assertContains(c.get("/privacy/"), "Draft template")
 

@@ -12,23 +12,25 @@ from django.views.decorators.http import require_POST, require_safe
 from rest_framework.exceptions import ValidationError
 from .accounts import is_email_verified
 from .billing import (
-    billing_summary, build_checkout_url, cancel_pending_checkout, checkout_url,
+    billing_summary, build_checkout_url, cancel_pending_checkout, checkout_url, checkout_urls,
     expire_stale_checkouts, has_external_subscription, start_or_resume_checkout,
 )
 from .models import CheckoutSession, Library, PendingDocumentDeletion, Subscription
 from .backups import BackupError, build_archive, restore_archive
 from .cleanup import schedule_removal
-from .plans import PLANS
+from .plans import PAID_PLANS, PLANS
 
 
 def _public_context(request):
-    checkout = checkout_url()
+    urls = checkout_urls()
     return {
         "plans": PLANS,
+        "paid_plans": PAID_PLANS,
         "hosted": settings.HOSTED,
         "contact_email": settings.CONTACT_EMAIL,
-        "live_billing": bool(checkout),
-        "checkout_url": checkout,
+        "live_billing": bool(urls),
+        "checkout_url": checkout_url("pro"),
+        "checkout_urls": urls,
         "signed_in": request.user.is_authenticated,
     }
 
@@ -79,7 +81,8 @@ def account_settings(request):
 @require_POST
 def billing_checkout(request):
     """Atomically start one checkout session or redirect to existing status."""
-    state, session, target = start_or_resume_checkout(request.user)
+    plan = str(request.POST.get("plan") or "pro").strip().lower()
+    state, session, target = start_or_resume_checkout(request.user, plan=plan)
     if state == "created" and target:
         return redirect(target)
     if state in ("pending", "review") and session:
@@ -118,10 +121,10 @@ def billing_status(request):
     if attempt_scoped and selected:
         view_state = selected.status
         if view_state == "pending":
-            base = checkout_url()
+            base = checkout_url(selected.plan)
             if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
                 resume_url = build_checkout_url(base, selected.reference, selected.provider)
-    elif summary["status"] == "active" and summary["planKey"] == "pro":
+    elif summary["status"] == "active" and summary["planKey"] in PAID_PLANS:
         if selected and selected.status == "mismatched":
             view_state = "mismatched"
         else:
@@ -130,7 +133,7 @@ def billing_status(request):
         view_state = "review"
     elif selected and selected.status == "pending":
         view_state = "pending"
-        base = checkout_url()
+        base = checkout_url(selected.plan)
         if base and selected.provider == str(settings.BILLING_PROVIDER or "").strip().lower():
             resume_url = build_checkout_url(base, selected.reference, selected.provider)
     elif selected and selected.status in ("canceled", "expired", "failed"):

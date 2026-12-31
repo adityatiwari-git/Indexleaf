@@ -13,9 +13,10 @@ from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
-from .billing import compute_signature, resolve_checkout_review, start_or_resume_checkout
-from .models import BillingEvent, CheckoutSession, PendingDocumentDeletion, Subscription, UnmatchedBillingEvent
-from .plans import plan_for
+from .backups import read_manifest
+from .billing import checkout_url, compute_signature, resolve_checkout_review, start_or_resume_checkout
+from .models import BillingEvent, CheckoutSession, Library, Paper, PendingDocumentDeletion, Review, Subscription, UnmatchedBillingEvent
+from .plans import PLANS, has_reports, plan_for
 from .tests import EMAIL, PASS, register, token
 
 
@@ -180,7 +181,7 @@ class BillingLinksTests(TestCase):
         register(self.client, EMAIL)
 
     def test_checkout_link_hidden_in_preview_mode(self):
-        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/account/"), "Choose a plan")
         self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
         csrf = token(self.client, "/account/")
         res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
@@ -193,7 +194,7 @@ class BillingLinksTests(TestCase):
         CHECKOUT_URL="https://rzp.io/l/indexleaf-pro",
     )
     def test_static_razorpay_link_stays_disabled_without_verified_metadata_round_trip(self):
-        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/account/"), "Choose a plan")
         self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
         csrf = token(self.client, "/account/")
         res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
@@ -206,7 +207,7 @@ class BillingLinksTests(TestCase):
         CHECKOUT_URL="https://buy.paddle.com/pro",
     )
     def test_static_paddle_link_stays_disabled_without_server_checkout(self):
-        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/account/"), "Choose a plan")
         self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
 
     @override_settings(
@@ -216,7 +217,7 @@ class BillingLinksTests(TestCase):
         BILLING_PORTAL_URL="https://app.lemonsqueezy.com/my-orders",
     )
     def test_lemonsqueezy_checkout_uses_documented_custom_data_param(self):
-        self.assertContains(self.client.get("/account/"), "/account/billing/checkout/")
+        self.assertContains(self.client.get("/account/"), "Choose a plan")
         self.assertContains(self.client.get("/pricing/"), "/account/billing/checkout/")
         csrf = token(self.client, "/account/")
         checkout_res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
@@ -273,7 +274,7 @@ class SubscriptionLifecycleTests(TestCase):
     @override_settings(BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="only-for-tests", CHECKOUT_URL="")
     def test_secret_without_checkout_is_preview(self):
         self.assertNotContains(self.client.get("/pricing/"), "Subscriptions open")
-        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/account/"), "Choose a plan")
 
     def test_razorpay_auth_activation_pause_and_resume(self):
         session = _make_checkout(self.user, "razorpay", "ilc_rzp_life")
@@ -535,7 +536,7 @@ class DuplicateCheckoutPreventionTests(TransactionTestCase):
             sub.cancel_at_period_end = cancel_end
             sub.save()
             self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
-            self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+            self.assertNotContains(self.client.get("/account/"), "Choose a plan")
             csrf = token(self.client, "/account/")
             res = self.client.post("/account/billing/checkout/", HTTP_X_CSRFTOKEN=csrf)
             self.assertRedirects(res, "/account/billing/status/")
@@ -972,7 +973,7 @@ class PaymentUnderReviewTests(TestCase):
         self.assertContains(self.client.get("/pricing/"), "Payment under review")
         self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
         self.assertContains(self.client.get("/account/"), "Payment under review")
-        self.assertNotContains(self.client.get("/account/"), "Upgrade to Pro")
+        self.assertNotContains(self.client.get("/account/"), "Choose a plan")
         status_page = self.client.get(f"/account/billing/status/?attempt={session.reference}")
         self.assertContains(status_page, "Payment under review")
         self.assertContains(status_page, "support@indexleaf.test")
@@ -1049,7 +1050,7 @@ class SelectedAttemptStatusTests(TestCase):
             self.assertContains(page_a, "Checkout canceled before activation")
             self.assertContains(page_a, attempt_a.reference)
             self.assertContains(page_a, "Current plan:</strong> Pro (active subscription)")
-            self.assertNotContains(page_a, "Start a new checkout")
+            self.assertNotContains(page_a, "Choose a plan")
 
             page_b = c.get(f"/account/billing/status/?attempt={attempt_b.reference}&state=failed")
             self.assertContains(page_b, "Pro is active")
@@ -1059,3 +1060,162 @@ class SelectedAttemptStatusTests(TestCase):
         res_foreign = self.client.get(f"/account/billing/status/?attempt={foreign.reference}&state=failed")
         self.assertContains(res_foreign, "Pro is active")
         self.assertNotContains(res_foreign, foreign.reference)
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy",
+    BILLING_WEBHOOK_SECRET="ls_tier_secret",
+    CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-30d",
+    CHECKOUT_URLS={
+        "starter": "https://indexleaf.lemonsqueezy.com/checkout/buy/starter-30d",
+        "pro": "https://indexleaf.lemonsqueezy.com/checkout/buy/pro-30d",
+        "researcher": "https://indexleaf.lemonsqueezy.com/checkout/buy/researcher-30d",
+    },
+)
+class ProTierSeriesTests(TestCase):
+    """Multi-tier 30-day plans: Starter (₹19), Pro (₹79), Researcher (₹149)."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL, password=PASS)
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+        self.shelf = Library.objects.create(owner=self.user)
+        self.keys = []
+        for idx in range(25):
+            key = f"00000000-0000-4000-8000-{idx:012d}"
+            self.keys.append(key)
+            Paper.objects.create(
+                library=self.shelf,
+                key=key,
+                details={
+                    "id": key, "title": f"Paper {idx}", "authors": "A. Author", "year": "2026",
+                    "journal": "Journal", "doi": "", "pmid": "", "abstract": "Summary text",
+                    "status": "Unread", "added": idx, "sample": False, "star": False,
+                    "trashed": False, "folder": "", "source": "", "attachment": "",
+                    "question": "", "method": "", "findings": "", "limits": "", "notes": "",
+                },
+            )
+        self.review = Review.objects.create(
+            library=self.shelf,
+            key="rev-22222222-2222-4222-8222-222222222222",
+            title="Tier test review",
+            data={"id": "rev-22222222-2222-4222-8222-222222222222", "title": "Tier test review", "records": []},
+        )
+
+    def _headers(self):
+        return {
+            "HTTP_X_CSRFTOKEN": token(self.client, "/account/"),
+            "HTTP_X_INDEXLEAF_USER": str(self.user.pk),
+        }
+
+    def test_setplan_switches_between_all_tiers_and_enforces_report_and_compare_limits(self):
+        self.assertEqual(PLANS["starter"]["priceInr"], 19)
+        self.assertEqual(PLANS["pro"]["priceInr"], 79)
+        self.assertEqual(PLANS["researcher"]["priceInr"], 149)
+
+        call_command("setplan", EMAIL, "starter", stdout=io.StringIO())
+        self.assertEqual(plan_for(self.user), "starter")
+        self.assertFalse(has_reports("starter"))
+        headers = self._headers()
+        self.assertEqual(self.client.post("/api/reports/comparison/", {"paper": self.keys[:2]}, **headers).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/reviews/{self.review.key}/report/", **headers).status_code, 403)
+
+        call_command("setplan", EMAIL, "pro", stdout=io.StringIO())
+        self.assertEqual(plan_for(self.user), "pro")
+        self.assertTrue(has_reports("pro"))
+        self.assertEqual(self.client.post("/api/reports/comparison/", {"paper": self.keys[:2]}, **headers).status_code, 200)
+        self.assertEqual(self.client.post("/api/reports/comparison/", {"paper": self.keys[:21]}, **headers).status_code, 400)
+        self.assertEqual(self.client.post(f"/api/reviews/{self.review.key}/report/", **headers).status_code, 200)
+
+        call_command("setplan", EMAIL, "researcher", stdout=io.StringIO())
+        self.assertEqual(plan_for(self.user), "researcher")
+        self.assertEqual(self.user.groups.count(), 1)
+        self.assertEqual(self.client.post("/api/reports/comparison/", {"paper": self.keys[:25]}, **headers).status_code, 200)
+        self.assertEqual(self.client.post(f"/api/reviews/{self.review.key}/report/", **headers).status_code, 200)
+
+        call_command("setplan", EMAIL, "free", stdout=io.StringIO())
+        self.assertEqual(plan_for(self.user), "free")
+        self.assertEqual(self.user.groups.count(), 0)
+
+    def test_per_tier_checkout_routing_and_no_fallback_for_non_pro_tiers(self):
+        with override_settings(CHECKOUT_URLS={"starter": "", "pro": "https://indexleaf.lemonsqueezy.com/checkout/buy/pro-30d", "researcher": ""}):
+            self.assertEqual(checkout_url("starter"), "")
+            self.assertEqual(checkout_url("researcher"), "")
+            self.assertTrue(checkout_url("pro").endswith("/pro-30d"))
+
+        state, session, target = start_or_resume_checkout(self.user, plan="researcher")
+        self.assertEqual(state, "created")
+        self.assertEqual(session.plan, "researcher")
+        self.assertIn("/researcher-30d", target)
+        self.assertEqual(parse_qs(urlsplit(target).query)["checkout[custom][account_ref]"][0], session.reference)
+
+        # Webhook reporting a mismatched plan must never silently activate Researcher via a Starter/Pro event.
+        mismatch = {
+            "meta": {
+                "event_name": "subscription_created",
+                "event_id": "evt_tier_mismatch",
+                "custom_data": {"account_ref": session.reference, "plan": "starter"},
+            },
+            "data": {"id": "sub_tier_1", "attributes": {"renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
+        }
+        raw_bad = json.dumps(mismatch).encode("utf-8")
+        res_bad = self.client.post(
+            "/api/billing/webhook/", data=raw_bad, content_type="application/json",
+            HTTP_X_SIGNATURE=compute_signature("ls_tier_secret", raw_bad),
+        )
+        self.assertEqual(res_bad.json().get("ignored"), "plan_mismatch")
+        self.assertEqual(plan_for(self.user), "free")
+        session.refresh_from_db()
+        self.assertEqual(session.status, "review")
+
+        # Manual release then matching Researcher activation updates plan and billing status page.
+        resolve_checkout_review(session.reference, "release")
+        state2, session2, target2 = start_or_resume_checkout(self.user, plan="starter")
+        self.assertEqual(state2, "created")
+        self.assertEqual(session2.plan, "starter")
+        self.assertIn("/starter-30d", target2)
+        ok = {
+            "meta": {
+                "event_name": "subscription_created",
+                "event_id": "evt_tier_starter_ok",
+                "custom_data": {"account_ref": session2.reference, "plan": "starter"},
+            },
+            "data": {"id": "sub_tier_2", "attributes": {"renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
+        }
+        raw_ok = json.dumps(ok).encode("utf-8")
+        self.assertEqual(
+            self.client.post("/api/billing/webhook/", data=raw_ok, content_type="application/json",
+                             HTTP_X_SIGNATURE=compute_signature("ls_tier_secret", raw_ok)).status_code,
+            200,
+        )
+        self.assertEqual(plan_for(self.user), "starter")
+        self.assertContains(self.client.get(f"/account/billing/status/?attempt={session2.reference}"), "Starter is active")
+
+    def test_researcher_backup_manifest_allows_over_500_papers(self):
+        import zipfile as zf_mod
+        buf = io.BytesIO()
+        papers = [
+            {
+                "id": f"10000000-0000-4000-8000-{i:012d}", "title": f"P{i}", "status": "Unread",
+                "added": i, "sample": False, "star": False, "trashed": False,
+            }
+            for i in range(600)
+        ]
+        manifest = {
+            "accountFormat": "Indexleaf-Account-2",
+            "format": "Indexleaf-1",
+            "pdfIds": [],
+            "reviewIds": [],
+            "settings": {"view": "grid", "sample": False, "myFolders": [], "sampleFolders": [], "ignored": []},
+            "papers": papers,
+        }
+        with zf_mod.ZipFile(buf, "w") as archive:
+            archive.writestr("library.json", json.dumps(manifest))
+            archive.writestr("README.txt", "Indexleaf backup")
+        buf.seek(0)
+        with zf_mod.ZipFile(buf, "r") as archive:
+            parsed, pdfs, reviews = read_manifest(archive, PLANS["researcher"])
+        self.assertEqual(len(parsed["papers"]), 600)
+        self.assertEqual(pdfs, set())
+        self.assertEqual(reviews, [])

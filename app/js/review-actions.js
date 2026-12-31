@@ -13,6 +13,7 @@ import { newReviewDialog } from "./reviews.js"
 import * as modal from "./dialogs.js"
 import { folders, active } from "./library.js"
 import { connectSearch, searchForm } from "./discovery.js"
+import { hasReports } from "./plans.js"
 
 // Per-review save sequencer keyed by state so rapid edits never submit stale revisions
 // and earlier responses never overwrite newer local changes.
@@ -487,8 +488,8 @@ export async function handleReviewAction(action, id, ctx) {
     case "rev-export-json":
       return download("Indexleaf-review-backup.json", exportReviewBackup(state.review), "application/json")
     case "rev-report-pro": {
-      if (state.access?.current !== "pro") {
-        return showPlans("Pro preview adds the consolidated printable review report (question, criteria, search log, dated decisions, PRISMA diagram, evidence table, and references).")
+      if (!hasReports(state.access)) {
+        return showPlans("Pro and Researcher plans include the consolidated printable review report (question, criteria, search log, dated decisions, PRISMA diagram, evidence table, and references).")
       }
       if (!state.email) return showPlans()
       const blob = await account.reviewReport(state.review.id)

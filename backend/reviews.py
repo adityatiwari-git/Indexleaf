@@ -396,8 +396,9 @@ def review_restore(request):
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def review_report(request, key):
     check_tab(request)
-    if plan_for(request.user) != "pro":
-        raise PermissionDenied("Consolidated review reports require Pro preview.")
+    from .plans import has_reports
+    if not has_reports(plan_for(request.user)):
+        raise PermissionDenied("Consolidated review reports require Pro or Researcher.")
     item = get_object_or_404(Review, library__owner=request.user, key=key)
     review = item.data
     flow = compute_flow(review)

@@ -24,7 +24,7 @@
     <h2>Plan &amp; subscription</h2>
     <p><strong>Current plan:</strong> {{ billing.plan.name }} ({{ paper_count }} of {{ billing.plan.papers }} personal papers · {{ review_count }} {{ review_count|pluralize:"review,reviews" }})</p>
     {% if billing.groupPreview %}
-      <p><span class="site-badge">Pro preview active</span> No billing is active for this preview account.</p>
+      <p><span class="site-badge">{{ billing.plan.name }} preview active</span> No billing is active for this preview account.</p>
     {% elif billing.checkoutState == "active" %}
       <p><span class="site-badge">Active subscription</span> Provider: {{ billing.provider }}{% if billing.currentPeriodEnd %} · {% if billing.cancelAtPeriodEnd %}Access ends{% else %}Renews{% endif %} {{ billing.currentPeriodEnd|date:"M j, Y" }}{% endif %}</p>
       {% if billing.latestCheckout and billing.latestCheckout.status == "mismatched" %}
@@ -62,7 +62,7 @@
         <a href="/account/billing/status/">View billing status</a>
       </div>
     {% elif billing.checkoutState == "past_due" %}
-      <p><span class="site-badge warn">Payment past due</span> Update billing with your provider to keep Pro limits.</p>
+      <p><span class="site-badge warn">Payment past due</span> Update billing with your provider to keep your paid plan limits.</p>
       <div class="site-cta" style="margin-top:8px">
         {% if billing.portalUrl %}<a class="btn outline" href="{{ billing.portalUrl }}" target="_blank" rel="noopener noreferrer">Update payment method</a>{% endif %}
         <a href="/account/billing/status/">View billing status</a>
@@ -71,10 +71,9 @@
       <p>Free plan active. {% if not billing.liveBillingEnabled %}Live subscriptions are not open yet.{% endif %} <a href="/pricing/">Compare plans</a> · <a href="/account/billing/status/">Billing status</a></p>
       {% if billing.canStartCheckout %}
         <p style="font-size:.88rem">Checkout is linked to your Indexleaf account automatically, even if you pay with a different email.</p>
-        <form method="post" action="/account/billing/checkout/" data-busy="Opening checkout…" style="margin-top:6px">
-          {% csrf_token %}
-          <button class="btn primary" type="submit">Upgrade to Pro</button>
-        </form>
+        <div class="site-cta" style="margin-top:6px">
+          <a class="btn primary" href="/pricing/">Choose a plan</a>
+        </div>
       {% endif %}
     {% endif %}
   </section>

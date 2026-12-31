@@ -9,7 +9,7 @@ import { readPdf } from "./pdf.js"
 import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
-import { capacityMessage, copyCandidates, copyForm, planPanel, projectForm, projectList, shouldShowVerifyNotice, usage, verifyDismissKey } from "./plans.js"
+import { capacityMessage, copyCandidates, copyForm, hasReports, planPanel, projectForm, projectList, shouldShowVerifyNotice, usage, verifyDismissKey } from "./plans.js"
 import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
 import { canLeaveReview, hasUnsavedReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
@@ -354,7 +354,7 @@ async function openProject(id) {
 }
 
 async function downloadReport() {
-  if (access.current !== "pro") return showPlans("Pro reports include your notes, sources and the first match for your search in each paper.")
+  if (!hasReports(access)) return showPlans("Pro and Researcher plans include printable reports with your notes, sources and the first match for your search in each paper.")
   const report = await account.comparisonReport(state.compareIds, state.phrase)
   download("Indexleaf-comparison.html", report, "text/html")
 }

@@ -21,10 +21,11 @@
 .plan-summary {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   margin-bottom:17px;font-size:.94rem}
 .plan-summary>span {color:var(--green);background:var(--mint);padding:5px 10px;border-radius:7px;font-weight:600}
-.plans-dialog {width:595px}
-.plans {width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;margin-bottom:12px;font-size:.92rem}
-.plans td,.plans th {text-align:center;vertical-align:middle;border-bottom:1px solid var(--line);padding:12px 5px}
-.plans th:first-child {text-align:left;width:39%;padding-left:0}
+.plans-dialog {width:min(94vw,690px)}
+.plans-scroll {overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:12px}
+.plans {width:100%;min-width:520px;border-spacing:0;border-collapse:collapse;table-layout:auto;font-size:.88rem}
+.plans td,.plans th {text-align:center;vertical-align:middle;border-bottom:1px solid var(--line);padding:10px 6px;white-space:nowrap}
+.plans th:first-child {text-align:left;padding-left:0;position:sticky;left:0;background:#fff;z-index:1}
 .plans tbody th {font-weight:400;color:var(--text)}
 .plans .this-plan {background:#eef7f2;color:var(--green);font-weight:600}
 .plans thead .this-plan {border-radius:8px 8px 0 0}

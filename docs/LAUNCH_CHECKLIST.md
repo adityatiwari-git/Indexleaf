@@ -21,9 +21,9 @@ This checklist covers everything you (the solo founder) need to turn the verifie
    - Verify your custom domain (SPF/DKIM/DMARC).
    - Set `EMAIL_HOST`, `EMAIL_PORT=587`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`, and `INDEXLEAF_REQUIRE_EMAIL_VERIFICATION=1`.
 4. **Pick one payment provider & configure webhooks:**
-   - **Global hosted link ready for sandbox testing (US$3/mo USD, handles VAT/GST automatically):** **Lemon Squeezy** (`lemonsqueezy`). Hosted checkout passes `checkout[custom][account_ref]` and returns `meta.custom_data.account_ref`.
-   - **Server-created checkout required before enabling:** **Razorpay** (`razorpay`, ₹39/mo INR) and **Paddle** (`paddle`). Static redirect links stay disabled because they do not guarantee `account_ref` round-trip into webhook `notes`/`custom_data`. For Paddle, also ensure NTP clock sync (`INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE`, default `5` seconds).
-   - Set `INDEXLEAF_BILLING_WEBHOOK_SECRET`, `INDEXLEAF_CHECKOUT_URL` (`https://...`), and `INDEXLEAF_BILLING_PORTAL_URL` (`https://...`). First purchases require a valid server-created `account_ref`; email-only webhooks are logged in `UnmatchedBillingEvent` and never grant access.
+   - **Global hosted links ready for sandbox testing (handles VAT/GST automatically):** **Lemon Squeezy** (`lemonsqueezy`, US$1 / US$3 / US$6 per 30 days). Hosted checkout passes `checkout[custom][account_ref]` and returns `meta.custom_data.account_ref`.
+   - **Server-created checkout required before enabling:** **Razorpay** (`razorpay`, ₹19 / ₹79 / ₹149 per 30 days INR) and **Paddle** (`paddle`). Static redirect links stay disabled because they do not guarantee `account_ref` round-trip into webhook `notes`/`custom_data`. For Paddle, also ensure NTP clock sync (`INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE`, default `5` seconds).
+   - Set `INDEXLEAF_BILLING_WEBHOOK_SECRET`, per-tier HTTPS checkout links (`INDEXLEAF_CHECKOUT_URL_STARTER`, `INDEXLEAF_CHECKOUT_URL_PRO`, `INDEXLEAF_CHECKOUT_URL_RESEARCHER`; legacy `INDEXLEAF_CHECKOUT_URL` falls back for Pro only), and `INDEXLEAF_BILLING_PORTAL_URL` (`https://...`). First purchases require a valid server-created `account_ref`; email-only webhooks are logged in `UnmatchedBillingEvent` and never grant access.
    - Test confirmed, pending, canceled, expired, failed, mismatched checkout email, duplicate, delayed, paused, and renewal events in sandbox before charging real users.
 5. **Legal & trust final pass:**
    - Set `INDEXLEAF_CONTACT_EMAIL` to your real support inbox.

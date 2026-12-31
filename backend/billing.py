@@ -17,7 +17,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from .models import BillingEvent, CheckoutSession, Subscription, UnmatchedBillingEvent
-from .plans import PLANS, PRO_GROUP, plan_for, subscription_active
+from .plans import PAID_PLANS, PLAN_GROUPS, PLANS, has_reports, plan_for, subscription_active
 
 SIGNATURE_HEADER = "HTTP_X_INDEXLEAF_SIGNATURE"
 # Hosted redirect links may only carry account_ref when the provider documents URL -> webhook metadata round-trip.
@@ -49,11 +49,20 @@ def _checkout_ttl():
     return timedelta(minutes=max(1, minutes))
 
 
-def checkout_url():
+def checkout_url(plan="pro"):
     provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
     if not settings.BILLING_WEBHOOK_SECRET or provider not in HOSTED_CHECKOUT_METADATA_PARAMS:
         return ""
-    return _safe_https_url(settings.CHECKOUT_URL)
+    tier = str(plan or "pro").strip().lower()
+    if tier not in PAID_PLANS:
+        return ""
+    tier_urls = getattr(settings, "CHECKOUT_URLS", {}) or {}
+    candidate = tier_urls.get(tier) or (settings.CHECKOUT_URL if tier == "pro" else "")
+    return _safe_https_url(candidate)
+
+
+def checkout_urls():
+    return {tier: url for tier in PAID_PLANS if (url := checkout_url(tier))}
 
 
 def has_external_subscription(sub):
@@ -120,21 +129,22 @@ def checkout_eligibility(user, now=None):
     pending = CheckoutSession.objects.filter(user=user, status="pending").order_by("-created_at", "-pk").first()
     if pending:
         return {"state": "pending", "canStart": False, "pendingSession": pending, "reviewSession": None, "subscription": sub}
-    if not checkout_url():
+    if not checkout_urls():
         return {"state": "disabled", "canStart": False, "pendingSession": None, "reviewSession": None, "subscription": sub}
     return {"state": "eligible", "canStart": True, "pendingSession": None, "reviewSession": None, "subscription": sub}
 
 
-def create_checkout_session(user):
+def create_checkout_session(user, plan="pro"):
     """Create a pending server-side CheckoutSession bound strictly to the authenticated user."""
-    state, session, target = start_or_resume_checkout(user)
+    state, session, target = start_or_resume_checkout(user, plan=plan)
     if state != "created":
         return None, ""
     return session, target
 
 
-def start_or_resume_checkout(user):
+def start_or_resume_checkout(user, plan="pro"):
     """Atomically create one payable CheckoutSession or return the blocking state."""
+    tier = str(plan or "pro").strip().lower()
     now = timezone.now()
     try:
         with transaction.atomic():
@@ -147,14 +157,16 @@ def start_or_resume_checkout(user):
                 return "review", eligibility["reviewSession"], ""
             if eligibility["state"] != "eligible":
                 return eligibility["state"], None, ""
-            base = checkout_url()
+            base = checkout_url(tier)
+            if tier not in PAID_PLANS or not base:
+                return "disabled", None, ""
             provider = str(settings.BILLING_PROVIDER or "preview").strip().lower()
             reference = f"ilc_{secrets.token_urlsafe(24)}"
             session = CheckoutSession.objects.create(
                 reference=reference,
                 user=user,
                 provider=provider,
-                plan="pro",
+                plan=tier,
                 status="pending",
                 expires_at=now + _checkout_ttl(),
             )
@@ -427,11 +439,14 @@ def billing_summary(user):
     eligibility = checkout_eligibility(user)
     plan_key = plan_for(user)
     sub = eligibility["subscription"]
-    group_preview = user.groups.filter(name=PRO_GROUP).exists() and not (subscription_active(sub) and sub.plan == "pro")
+    group_preview = user.groups.filter(name__in=PLAN_GROUPS.values()).exists() and not (
+        subscription_active(sub) and sub.plan in PAID_PLANS
+    )
     status = sub.status if sub else "free"
     if status == "active" and not subscription_active(sub):
         status = "expired"
-    checkout = checkout_url()
+    urls = checkout_urls()
+    checkout = checkout_url("pro")
     latest_checkout = CheckoutSession.objects.filter(user=user).order_by("-created_at", "-pk").first()
     pending_checkout = eligibility["pendingSession"]
     return {
@@ -443,8 +458,11 @@ def billing_summary(user):
         "currentPeriodEnd": sub.current_period_end if sub else None,
         "cancelAtPeriodEnd": bool(sub and sub.cancel_at_period_end),
         "hasExternalSubscription": has_external_subscription(sub),
-        "liveBillingEnabled": bool(checkout),
+        "liveBillingEnabled": bool(urls),
         "checkoutUrl": checkout,
+        "checkoutUrls": urls,
+        "paidPlans": PAID_PLANS,
+        "hasReports": has_reports(plan_key),
         "checkoutState": eligibility["state"],
         "canStartCheckout": eligibility["canStart"],
         "pendingCheckout": pending_checkout,
@@ -511,7 +529,7 @@ def _record_unmatched(event, reason, *, checkout_session=None, mark_review=False
 
 @transaction.atomic
 def resolve_checkout_review(reference, resolution, *, note="", period_end=None):
-    """Explicitly resolve a CheckoutSession in `review` state (release for retry or confirm Pro)."""
+    """Explicitly resolve a CheckoutSession in `review` state (release for retry or confirm plan)."""
     if resolution not in ("release", "confirm"):
         raise ValueError("Resolution must be 'release' or 'confirm'.")
     hint = CheckoutSession.objects.filter(reference=reference).values("user_id").first()
@@ -544,7 +562,7 @@ def resolve_checkout_review(reference, resolution, *, note="", period_end=None):
             "provider": session.provider,
             "customer_id": previous.customer_id if previous else "",
             "subscription_id": session.subscription_id or (previous.subscription_id if previous else ""),
-            "plan": session.plan if session.plan in ("free", "pro") else "pro",
+            "plan": session.plan if session.plan in PAID_PLANS else "pro",
             "status": "active",
             "current_period_end": end,
             "cancel_at_period_end": False,
@@ -751,12 +769,13 @@ def apply_event(event, event_time):
         checkout_session.save(update_fields=["checkout_email", "subscription_id", "last_event_at", "note", "status", "updated_at"])
         return JsonResponse({"ok": True, "event_type": event["event_type"], "checkoutStatus": checkout_session.status})
 
+    allowed_plans = ("free", *PAID_PLANS)
     if checkout_session:
-        plan = checkout_session.plan if checkout_session.plan in ("free", "pro") else "free"
-    elif event["plan"] in ("free", "pro"):
+        plan = checkout_session.plan if checkout_session.plan in allowed_plans else "free"
+    elif event["plan"] in allowed_plans:
         plan = event["plan"]
     else:
-        plan = previous.plan if previous and previous.plan in ("free", "pro") else "free"
+        plan = previous.plan if previous and previous.plan in allowed_plans else "free"
 
     Subscription.objects.update_or_create(
         user=user,

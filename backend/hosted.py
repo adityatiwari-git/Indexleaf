@@ -67,9 +67,17 @@ except ValueError as exc:
 if PADDLE_WEBHOOK_TOLERANCE < 0:
     raise ImproperlyConfigured("INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE must be a non-negative integer.")
 CHECKOUT_URL = os.environ.get("INDEXLEAF_CHECKOUT_URL", "").strip()
+CHECKOUT_URLS = {
+    "starter": os.environ.get("INDEXLEAF_CHECKOUT_URL_STARTER", "").strip(),
+    "pro": os.environ.get("INDEXLEAF_CHECKOUT_URL_PRO", "").strip(),
+    "researcher": os.environ.get("INDEXLEAF_CHECKOUT_URL_RESEARCHER", "").strip(),
+}
 BILLING_PORTAL_URL = os.environ.get("INDEXLEAF_BILLING_PORTAL_URL", "").strip()
 if CHECKOUT_URL and not CHECKOUT_URL.startswith("https://"):
     raise ImproperlyConfigured("INDEXLEAF_CHECKOUT_URL must use https://.")
+for _tier, _tier_url in CHECKOUT_URLS.items():
+    if _tier_url and not _tier_url.startswith("https://"):
+        raise ImproperlyConfigured(f"INDEXLEAF_CHECKOUT_URL_{_tier.upper()} must use https://.")
 if BILLING_PORTAL_URL and not BILLING_PORTAL_URL.startswith("https://"):
     raise ImproperlyConfigured("INDEXLEAF_BILLING_PORTAL_URL must use https://.")
 CONTACT_EMAIL = os.environ.get("INDEXLEAF_CONTACT_EMAIL", "").strip()

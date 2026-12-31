@@ -25,14 +25,15 @@ On later runs, activate the environment and run `python run.py`. It prepares the
 
 Click the paper count in the sidebar to see the current plan. The 12 practice citations have their own sample library. Add personal PDFs and citations through **Add papers**.
 
-| Feature | Guest | Free account | Pro preview |
-| --- | --- | --- | --- |
-| Personal papers, including Trash | 3 | 30 | 500 |
-| Papers in one comparison | 2 | 4 | 20 |
-| New notes and collection changes | This tab | Saved | Saved |
-| Search PubMed, Crossref and OpenAlex | No | Yes | Yes |
-| Named comparison projects | No | Yes | Yes |
-| Printable comparison report | No | No | Yes |
+| Feature | Guest | Free account | Starter | Pro | Researcher |
+| --- | --- | --- | --- | --- | --- |
+| Price (30 days) | Free | ₹0 | ₹19 (US$1) | ₹79 (US$3) | ₹149 (US$6) |
+| Personal papers, including Trash | 3 | 30 | 75 | 500 | 2000 |
+| Papers in one comparison | 2 | 4 | 6 | 20 | 40 |
+| New notes and collection changes | This tab | Saved | Saved | Saved | Saved |
+| Search PubMed, Crossref and OpenAlex | No | Yes | Yes | Yes | Yes |
+| Named comparison projects | No | Yes | Yes | Yes | Yes |
+| Printable comparison & PRISMA reports | No | No | No | Yes | Yes |
 
 All plans keep basic search, insights, duplicate review, CSV, RIS and JSON export. Sample papers are excluded from the personal paper count. Moving a paper to Trash does not free a slot. If a batch would exceed your limit, the app asks for a smaller batch. Existing libraries above a limit remain readable, editable and exportable. Larger saved comparisons stay on file if you switch to a smaller plan.
 
@@ -91,15 +92,15 @@ If you run a shared instance, set `INDEXLEAF_CONTACT_EMAIL` to the operator's co
 4. Log out, log in again and open **Saved projects**. The comparison should reopen with the search phrase and your latest notes.
 5. Import `examples/references.csv` into your account and open **Duplicates** to inspect the flagged pair.
 
-### Test the Pro preview locally
+### Test paid plan previews locally
 
-Pro is a local preview. The planned monthly price is ₹39 in India or US$3 elsewhere. Billing is off. The following command changes the local Django group for a registered test account. Replace the email with the one you registered. Run it from the project directory using the same environment and data directory as your server.
+Paid plans are local previews with billing off. Planned 30-day prices are **Starter** (`₹19` / `US$1`), **Pro** (`₹79` / `US$3`), and **Researcher** (`₹149` / `US$6`). The following command changes the local Django group for a registered test account. Replace the email with the one you registered. Run it from the project directory using the same environment and data directory as your server.
 
 ```powershell
 .\.venv\Scripts\python.exe run.py setplan reader@example.org pro
 ```
 
-On macOS or Linux use `python run.py setplan reader@example.org pro` inside the activated virtual environment. Reload the library. Open a comparison and choose **Report**. The self-contained HTML file includes your structured notes and the first match for the current search phrase in each paper. Open the file and choose **Print** to save a PDF. Check the original pages before quoting. Use `free` in place of `pro` to return to the free plan.
+On macOS or Linux use `python run.py setplan reader@example.org pro` inside the activated virtual environment. Use `starter`, `pro`, or `researcher` to preview each paid tier, or `free` to return to the free plan. Reload the library. On **Pro** or **Researcher**, open a comparison and choose **Report** to download the self-contained printable HTML file. Check the original pages before quoting.
 
 Local operators control their own data and code. These limits demonstrate the product workflow. A commercial deployment needs a hosted service to manage subscription state and access.
 
@@ -154,7 +155,7 @@ node --test
 - PDF text extraction covers up to 400 pages per file. Scans without a text layer need OCR elsewhere. Check the source before quoting, especially for equations and papers with multiple columns.
 - Online search returns up to 10 results per query from PubMed, Crossref, or OpenAlex. A 10-result preview is labelled partial when provider totals are higher or unknown.
 - Phrase search is literal and case-insensitive. Compare and Insights show up to four excerpts per paper. Insights lists up to 30 matching papers.
-- Pro preview (`₹39`/month planned in India, `US$3` elsewhere) has **no live billing or checkout active** until a provider is configured and sandbox-tested. Deleting an Indexleaf account does not automatically cancel an external subscription; Account settings shows a warning and confirmation checkbox whenever an external subscription may still bill. Generating a PRISMA diagram does not certify review quality.
+- Paid plan previews (Starter `₹19` / `US$1`, Pro `₹79` / `US$3`, Researcher `₹149` / `US$6` per 30 days) have **no live billing or checkout active** until a provider is configured and sandbox-tested. Deleting an Indexleaf account does not automatically cancel an external subscription; Account settings shows a warning and confirmation checkbox whenever an external subscription may still bill. Generating a PRISMA diagram does not certify review quality.
 - Local rate limiting and conflict detection use in-process locks and per-record `revision` counters; multi-worker hosting needs shared storage (e.g., Redis) and object storage (S3/R2) for PDFs.
 
 ## Third-party licenses

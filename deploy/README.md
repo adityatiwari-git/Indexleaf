@@ -31,7 +31,7 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `INDEXLEAF_BILLING_PROVIDER` | Optional billing provider adapter (`preview`, `razorpay`, `lemonsqueezy`, or `paddle`). Defaults to `preview`. |
 | `INDEXLEAF_BILLING_WEBHOOK_SECRET` | Optional HMAC-SHA256 secret for `POST /api/billing/webhook/` (verifies `X-Razorpay-Signature`, `X-Signature`, `Paddle-Signature`, or `X-Indexleaf-Signature`). Unset returns `503`. |
 | `INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE` | Optional Paddle `ts` freshness window in seconds (default `5`, matching official Paddle SDKs). |
-| `INDEXLEAF_CHECKOUT_URL` | Optional `https://` hosted checkout link. Only `lemonsqueezy` hosted links are enabled here because they document `checkout[custom][account_ref]` round-trip into `meta.custom_data`. Razorpay and Paddle static links stay disabled until server-created checkout APIs are added. |
+| `INDEXLEAF_CHECKOUT_URL_STARTER` / `_PRO` / `_RESEARCHER` | Optional `https://` hosted checkout links per paid tier (legacy `INDEXLEAF_CHECKOUT_URL` applies to `pro` only). Only `lemonsqueezy` hosted links are enabled here because they document `checkout[custom][account_ref]` round-trip into `meta.custom_data`. Razorpay and Paddle static links stay disabled until server-created checkout APIs are added. |
 | `INDEXLEAF_BILLING_PORTAL_URL` | Optional `https://` self-serve subscription management URL shown to active subscribers on `/account/` and inside the account-deletion warning. |
 | `INDEXLEAF_CONTACT_EMAIL` | Optional project contact email shown on legal pages and sent to NCBI/Crossref during online search. |
 
@@ -78,7 +78,7 @@ The HTML shell stays dynamic so the account and CSRF form come from Django. The 
 2. Register a test reader. Save a fictional PDF, add notes and create a project.
 3. Log into that same server in a second browser profile. Open the PDF, edit a note, then return to the first profile. Check the update notice. A save based on an older version should be rejected.
 4. Restart the web worker without reusing its file directory. Reopen the PDF and confirm the note and project remain.
-5. Verify a guest and a second account cannot retrieve the first reader's PDF. Check the comparison report is available only to Pro.
+5. Verify a guest and a second account cannot retrieve the first reader's PDF. Check the comparison report is available only to Pro and Researcher.
 6. Run `python run.py check --deploy`. The preview sets HSTS for one hour on its own hostname. Subdomain coverage and preload are deliberately off. Revisit them when operating a permanent domain.
 
 Run the ordinary automated test suite with `backend.settings` on SQLite or a disposable PostgreSQL database. The test suite uses isolated databases and checks the preview storage through test-specific settings. The PostgreSQL test role needs permission to create a test database. Do not use a live database for tests.

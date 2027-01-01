@@ -95,3 +95,22 @@ test("BibTeX export escapes reserved characters, separates authors and excludes 
   const {notes, ...expected} = p
   assert.deepEqual(parseReferences(bib).papers, [expected, expected])
 })
+
+test("older browsers can import references with a server-compatible id", async () => {
+  const {newId} = await import("../app/js/ids.js")
+  const legacy = { getRandomValues: bytes => crypto.getRandomValues(bytes) }
+  const ids = new Set(Array.from({length:100}, () => newId(legacy)))
+  assert.equal(ids.size, 100)
+  for (const id of ids) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+})
+
+test("mobile PDF selection recognises MIME-only documents and reports empty files", async () => {
+  const { isPdf } = await import("../app/js/pdf.js")
+  const empty = new File([], "Paper", { type: "application/pdf" })
+  assert.ok(isPdf(empty))
+  assert.ok(isPdf({name:"report.PDF"}))
+  assert.ok(!isPdf({name:"references.csv",type:"text/csv"}))
+  const batch = await readBatch([empty],()=>{})
+  assert.match(batch.messages[0], /PDF is empty/)
+  assert.equal(batch.attachments.length, 0)
+})

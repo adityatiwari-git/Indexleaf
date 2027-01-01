@@ -56,7 +56,7 @@ export function addDialog(state) {
     <label class="drop" id="drop">
       ${icon("Upload", 28)}<b>Choose files or drop them here</b>
       <small>PDF, RIS, NBIB, BibTeX, CSV, TSV or Indexleaf backup</small>
-      <input type="file" multiple id="files" accept=".pdf,.ris,.nbib,.bib,.bibtex,.csv,.tsv,.txt,.json">
+      <input type="file" multiple id="files" accept="application/pdf,.pdf,.ris,.nbib,.bib,.bibtex,.csv,.tsv,.txt,.json">
     </label>
     ${button("discover",state.email ? "Find papers online" : "Find papers online · Log in",state.email ? "Search" : "Lock","option")}
     ${button("manual","Enter paper details","Pencil","option")}
@@ -108,7 +108,7 @@ export function detail(p) {
     <div class="detail-actions">
       ${p.pdf ? button("pdf","Open PDF","FileText","primary",p.id)
         : p.sample ? "" : `<label class="btn outline attach">${icon("FilePlus2")}Attach PDF
-          <input type="file" id="attach" accept=".pdf" data-id="${esc(p.id)}"></label>`}
+          <input type="file" id="attach" accept="application/pdf,.pdf" data-id="${esc(p.id)}"></label>`}
       ${text ? button("text","Read text","ScanText","outline",p.id) : ""}
       ${button("notes","Notes","NotebookPen", p.pdf ? "outline" : "primary",p.id)}
       ${button("edit","Edit","Pencil","outline",p.id)}

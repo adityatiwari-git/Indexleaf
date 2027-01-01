@@ -23,7 +23,7 @@ from .tests import EMAIL, KEY, PASS, change, paper, pdf, register, token
 class PublicPagesTests(TestCase):
     def test_public_welcome_pricing_and_legal_pages_render(self):
         c = Client()
-        self.assertContains(c.get("/welcome/"), "Drop your research papers")
+        self.assertContains(c.get("/welcome/"), "Compare research papers")
         pricing = c.get("/pricing/")
         self.assertContains(pricing, str(PLANS["free"]["papers"]))
         self.assertContains(pricing, str(PLANS["starter"]["papers"]))

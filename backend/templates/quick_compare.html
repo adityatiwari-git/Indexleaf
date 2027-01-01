@@ -1,0 +1,31 @@
+<section class="quick" aria-label="Quick PDF comparison" id="quick">
+  <div class="quick-top">
+    <div>
+      <span class="eyebrow">Quick comparison</span>
+      <h2 id="quick-heading">Choose two PDFs</h2>
+      <p>Up to 30 MB and 400 pages each. Files stay in this tab. Download your notes before leaving.</p>
+    </div>
+    <div class="quick-pick">
+      <label class="pdf-target">
+        <input type="file" multiple accept=".pdf,application/pdf" id="quick-files" disabled aria-describedby="quick-message">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"><path d="M4 16v4h16v-4M12 16V4l-6 6m6-6 6 6"/></svg>
+        <span id="quick-label">Choose PDFs or drop them here</span>
+      </label>
+      <button type="button" id="quick-demo" disabled>Try the two example papers</button>
+    </div>
+  </div>
+  <p id="quick-message" role="status" aria-live="polite"></p>
+  <noscript>Turn on JavaScript to read PDFs or use the <a href="/research-paper-analysis/">worked example</a>.</noscript>
+  <div id="quick-desk" hidden>
+    <form id="quick-search" role="search" autocomplete="off">
+      <input type="search" aria-label="Search both papers" maxlength="160" placeholder="Search both papers for a phrase" id="quick-term">
+      <button class="btn primary" type="submit">Find</button>
+    </form>
+    <div id="quick-papers"></div>
+    <div class="site-cta">
+      <button type="button" class="btn primary" id="quick-export">Download notes (CSV)</button>
+      <button type="button" class="btn outline" id="quick-clear">Clear files</button>
+    </div>
+  </div>
+</section>
+<script type="module" src="/js/quick-compare.js"></script>

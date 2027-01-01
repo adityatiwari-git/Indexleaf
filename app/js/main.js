@@ -1,3 +1,4 @@
+import { newId } from "./ids.js"
 import * as guest from "./storage.js"
 import * as account from "./account.js"
 import { active, folders, results, sidebar, topbar, collectionPage, librarySections } from "./library.js"
@@ -5,7 +6,7 @@ import { comparePage, comparisonSet, duplicatePage, insightsPage, pickerList } f
 import { doiKey, statuses } from "./analysis.js"
 import { toBibtex, toCsv, toRis } from "./references.js"
 import { readBatch } from "./imports.js"
-import { readPdf } from "./pdf.js"
+import { readPdf, isPdf } from "./pdf.js"
 import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
@@ -178,7 +179,7 @@ async function addPapers(rows, files = [], { navigate = true } = {}) {
   const target = !state.settings.sample && state.section === "folder" ? state.folder : ""
   const time = Date.now()
   const papers = rows.map((row,i) => ({
-    status:"Unread", star:false, ...row, id:row.id || crypto.randomUUID(),
+    status:"Unread", star:false, ...row, id:row.id || newId(),
     folder:row.folder || target, added:time - i, sample:false
   }))
   const myFolders = [...new Set([...state.settings.myFolders,...papers.map(p => p.folder).filter(Boolean)])]
@@ -212,7 +213,7 @@ function findPapers() {
 async function attachPdf(paper, file) {
   if (!paper) throw Error("Paper not found.")
   if (paper.sample) throw Error("Attach PDFs to personal papers only.")
-  if (!file || !/\.pdf$/i.test(file.name)) throw Error("Choose a PDF.")
+  if (!isPdf(file)) throw Error("Choose a PDF.")
   if (file.size > 30 * 1024 * 1024) throw Error("File exceeds 30 MB.")
   importing = true
   modal.show("Importing", '<p id="progress" role="status">Reading PDF…</p>')
@@ -331,7 +332,7 @@ async function saveProject(name) {
   const projects = state.settings.projects || []
   if (!signedIn) return showPlans("Create a free account to save projects.")
   if (!name) throw Error("Give the project a name.")
-  const id = state.projectId || crypto.randomUUID()
+  const id = state.projectId || newId()
   const project = {id, name, paperIds:state.compareIds, phrase:state.phrase}
   await preference({projects:[project, ...projects.filter(p => p.id !== id)]}, false)
   state.projectId = id

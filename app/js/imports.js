@@ -1,5 +1,6 @@
+import { newId } from "./ids.js"
 import { parseReferences, restoreBackup } from "./references.js"
-import { readPdf } from "./pdf.js"
+import { readPdf, isPdf } from "./pdf.js"
 
 // Process files sequentially. A broken file should not block the rest of a batch.
 export async function readBatch(files, progress) {
@@ -13,7 +14,7 @@ export async function readBatch(files, progress) {
       if (bytes > 100 * 1024 * 1024) throw Error("Import the remaining files in a separate batch.")
       progress(file.name)
       let result
-      if (/\.pdf$/i.test(file.name)) {
+      if (isPdf(file)) {
         result = await readPdf(file, page => progress(file.name + " · " + page))
         if (!result.papers[0].pages.some(Boolean)) messages.push(file.name + " has no searchable text.")
       } else if (/\.json$/i.test(file.name)) {
@@ -21,7 +22,7 @@ export async function readBatch(files, progress) {
       } else result = parseReferences(await file.text())
       if (result.skipped) messages.push(file.name + " skipped " + result.skipped + " rows without a title.")
       for (const paper of result.papers) {
-        const id = crypto.randomUUID()
+        const id = newId()
         papers.push({ source: file.name, ...paper, id })
         if (paper.pdf) attachments.push([id, file])
       }

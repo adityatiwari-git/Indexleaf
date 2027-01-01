@@ -7,7 +7,7 @@ from django.urls import path, re_path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.static import serve
-from . import api, billing, pages, reviews
+from . import api, billing, pages, public_search, reviews
 from .accounts import (
     PasswordResetCompletePage, PasswordResetConfirmPage, PasswordResetDonePage,
     PasswordResetRequest, Register, SignIn, VerifyEmailConfirm, VerifyEmailResend,
@@ -70,6 +70,12 @@ urlpatterns = [
     path("", home),
     path("index.html", home),
     path("welcome/", pages.welcome, name="welcome"),
+    path("compare-research-papers/", pages.public_guide, {"page": "compare"}, name="compare-papers"),
+    path("research-paper-analysis/", pages.public_guide, {"page": "analysis"}, name="paper-analysis"),
+    path("examples/Field-A.pdf", pages.practice_pdf, {"letter": "A"}),
+    path("examples/Field-B.pdf", pages.practice_pdf, {"letter": "B"}),
+    path("sitemap.xml", public_search.sitemap, name="sitemap"),
+    path("robots.txt", public_search.robots, name="robots"),
     path("pricing/", pages.pricing, name="pricing"),
     path("terms/", pages.terms, name="terms"),
     path("contact/", pages.policy_page, {"doc": "contact"}, name="contact"),
@@ -105,5 +111,5 @@ urlpatterns = [
     path("api/reviews/restore/", reviews.review_restore),
     path("api/reviews/<str:key>/", reviews.review_detail),
     path("api/reviews/<str:key>/report/", reviews.review_report),
-    re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs)/.+|covers\.webp)$", asset),
+    re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs|downloads)/.+|covers\.webp)$", asset),
 ]

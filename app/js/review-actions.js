@@ -1,3 +1,4 @@
+import { newId } from "./ids.js"
 // Controller helpers connecting Reviews UI actions, optimistic saving, and dialogs.
 import * as account from "./account.js"
 import { esc, button, download } from "./ui.js"
@@ -358,7 +359,7 @@ export async function handleReviewAction(action, id, ctx) {
           if (!pendingImport || pendingImport.key !== key) {
             // Allocate the same IDs for both writes. Check review limits before saving
             // anything to the library so an oversized search cannot leave orphan papers.
-            const rows = papers.map(p => ({ ...p, id: crypto.randomUUID() }))
+            const rows = papers.map(p => ({ ...p, id: newId() }))
             const next = addSearchRun(state.review, {
               source: meta?.source || "Online search",
               query: meta?.query || "",

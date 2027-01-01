@@ -2,6 +2,12 @@
 
 Indexleaf is a reading desk for research papers. Bring in a folder of PDFs or a list of references, take notes and compare studies side by side. You can use a guest library or register with an email and password.
 
+## Compare two PDFs without saving them
+
+Open [quick comparison](http://127.0.0.1:8660/compare-research-papers/) after starting the local server. Choose one or two PDFs, or try the two fictional practice reports. Search for a phrase, enter your notes and download a CSV before leaving. The tool reads the files inside the page. It needs a recent browser and a text layer for search. You can also open a [worked analysis example](http://127.0.0.1:8660/research-paper-analysis/) and download a blank comparison matrix.
+
+Use **Add papers** inside the library to keep a copy. Signed-in library imports upload to the server. Guest library imports use browser storage.
+
 ## Hosting Indexleaf
 
 The [commercial launch checklist](docs/LAUNCH_CHECKLIST.md) covers domain setup, email verification, operator details, a separate Razorpay sandbox and the go-live checks. The [Ubuntu VPS guide](deploy/vps/README.md) includes installation, automatic HTTPS, PostgreSQL, backups and recovery. Local operation stays free of payment requests. The optional hosted checkout is INR only and defaults to off.

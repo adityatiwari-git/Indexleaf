@@ -10,7 +10,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from rest_framework.exceptions import ValidationError
-from . import razorpay
+from . import public_search, razorpay
 from .accounts import is_email_verified, rate_limited, record_attempt
 from .billing import (
     billing_summary, build_checkout_url, cancel_pending_checkout, checkout_url, checkout_urls,
@@ -25,6 +25,7 @@ from .plans import PAID_PLANS, PLANS
 def _public_context(request):
     urls = checkout_urls()
     return {
+        **public_search.metadata(request),
         "plans": PLANS,
         "paid_plans": PAID_PLANS,
         "hosted": settings.HOSTED,
@@ -48,6 +49,17 @@ def _public_context(request):
 @require_safe
 def welcome(request):
     return render(request, "welcome.html", _public_context(request))
+
+
+@require_safe
+def public_guide(request, page):
+    return render(request, f"{page}_guide.html", _public_context(request))
+
+
+@require_safe
+def practice_pdf(request, letter):
+    path = settings.BASE_DIR / "examples" / f"Field-{letter}.pdf"
+    return FileResponse(path.open("rb"), content_type="application/pdf")
 
 
 @never_cache

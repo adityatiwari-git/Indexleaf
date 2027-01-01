@@ -154,4 +154,4 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [APP_DIR]
 WHITENOISE_ROOT = STATIC_ROOT
 WHITENOISE_MAX_AGE = 0
-WHITENOISE_MIMETYPES = {".mjs": "text/javascript", ".js": "text/javascript"}
+WHITENOISE_MIMETYPES = {".mjs": "text/javascript", ".js": "text/javascript", ".csv": "text/csv"}

@@ -123,3 +123,71 @@ class ResearchWorkflow(LiveServerTestCase):
             self.assertEqual(len(manifest["reviewIds"]), 1)
             self.assertEqual(manifest["settings"]["projects"][0]["phrase"], "canopy")
         self.assertEqual(self.errors, [])
+
+    def test_public_example_search_and_mobile_guide(self):
+        page = self.page
+        page.set_viewport_size({"width": 360, "height": 800})
+        page.goto(self.live_server_url + "/compare-research-papers/")
+        page.click("#quick-demo")
+        expect(page.locator("#quick-papers article")).to_have_count(2)
+        expect(page.locator("#quick-papers article").first).to_contain_text("Page 2")
+        expect(page.locator("#quick-papers article").last).to_contain_text("Page 1")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.fill("#quick-term", "rain")
+        page.press("#quick-term", "Enter")
+        expect(page.locator("#quick-papers article").first).to_contain_text("No exact matches")
+        expect(page.locator("#quick-papers article").last.locator("mark")).to_have_text("rain")
+        page.click("#quick-clear")
+        expect(page.locator("#quick-desk")).to_be_hidden()
+        page.goto(self.live_server_url + "/research-paper-analysis/")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertEqual(self.errors, [])
+
+    def test_welcome_pdf_drop_picker_and_csv_are_local(self):
+        page = self.page
+        requests = []
+        page.on("request", lambda req: requests.append((req.method, req.url)))
+        page.goto(self.live_server_url + "/welcome/")
+        page.wait_for_selector("#quick-files:enabled")
+        first, second = [settings.BASE_DIR / "examples" / f"Field-{letter}.pdf" for letter in "AB"]
+        with page.expect_file_chooser() as chooser:
+            page.locator("#quick-files").click()
+        chooser.value.set_files({"name": "Field A", "mimeType": "application/pdf", "buffer": first.read_bytes()})
+        expect(page.locator("#quick-papers h3")).to_have_count(1)
+        note = page.get_by_label("Paper A Findings")
+        note.fill("Own private note")
+        page.set_input_files("#quick-files", {"name": "empty.pdf", "mimeType": "application/pdf", "buffer": b""})
+        expect(page.locator("#quick-message")).to_contain_text("PDF is empty")
+        data = page.evaluate_handle("""bytes => {
+            const transfer = new DataTransfer()
+            transfer.items.add(new File([new Uint8Array(bytes)], 'Field-B.pdf', {type:'application/pdf'}))
+            return transfer
+        }""", list(second.read_bytes()))
+        page.dispatch_event("#quick", "drop", {"dataTransfer": data})
+        expect(page.locator("#quick-papers h3")).to_have_count(2)
+        expect(note).to_have_value("Own private note")
+        page.fill("#quick-term", "canopy")
+        page.press("#quick-term", "Enter")
+        expect(page.locator("#quick-papers mark")).to_have_count(3)
+        with page.expect_download() as result:
+            page.click("#quick-export")
+        self.assertIn("Own private note", result.value.path().read_text(encoding="utf-8"))
+        self.assertFalse(any(method != "GET" or "/api/" in url or "canopy" in url
+                             or not url.startswith(self.live_server_url + "/") for method, url in requests), requests)
+        page.reload()
+        expect(page.locator("#quick-desk")).to_be_hidden()
+        self.assertEqual(self.errors, [])
+
+    def test_guest_import_on_mobile_without_native_uuid(self):
+        page = self.page
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.add_init_script("Object.defineProperty(crypto, 'randomUUID', {value: undefined})")
+        page.goto(self.live_server_url + "/?guest=1")
+        self.click("add")
+        with page.expect_file_chooser() as chooser:
+            page.locator("#files").click()
+        chooser.value.set_files(settings.BASE_DIR / "examples" / "Field-A.pdf")
+        expect(page.locator(".paper")).to_have_count(1)
+        page.reload()
+        expect(page.locator(".paper")).to_have_count(1)
+        self.assertEqual(self.errors, [])

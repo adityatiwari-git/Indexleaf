@@ -1,0 +1,25 @@
+{% extends "public_page.html" %}
+{% block title %}Compare two research papers side by side for free | Indexleaf{% endblock %}
+{% block head %}<link rel="stylesheet" href="/style/guides.css">{% endblock %}
+{% block content %}
+<section class="reader-hero">
+  <span class="eyebrow">Free research paper comparison tool</span>
+  <h1>Compare two research papers <em>by page.</em></h1>
+  <p>Pick two PDFs or try the example. Search both for a phrase, review each passage in context and export your comparison as a spreadsheet. No account needed.</p>
+</section>
+{% include "quick_compare.html" %}
+<article class="reader-guide">
+  <h2>How to compare two studies</h2>
+  <ol>
+    <li><strong>Start with one question.</strong> In the fictional garden studies, does tree cover explain which path stayed damp?</li>
+    <li><strong>Search for the same term.</strong> Try “canopy”. The first paper describes cover on page 2. The second mentions it on page 1 and explains a gap in the measurements on page 2.</li>
+    <li><strong>Check what each study measured.</strong> One recorded shade, the other moisture after rain. A shared keyword alone cannot establish a cause.</li>
+    <li><strong>Save the difference.</strong> Record methods, findings and limitations with the page numbers, then download your notes. Use the <a href="/research-paper-analysis/">worked comparison matrix</a> as a guide.</li>
+  </ol>
+  <h2>Common questions</h2>
+  <details><summary>Can I compare a scan?</summary><p>The reader searches an existing text layer. For an image-only scan, run OCR first and check quotations against the original. Password-protected files need an unlocked copy.</p></details>
+  <details><summary>Does Indexleaf use AI to analyse papers?</summary><p>This tool extracts text and finds matching passages. You interpret the results and write the notes. It sends no papers to an AI service.</p></details>
+  <details><summary>Where do the files go?</summary><p>This quick comparison stays in the current page. Reloading clears it. For a saved project, go to your <a href="{% if signed_in %}/{% else %}/login/{% endif %}">signed-in library</a> and add the files there. That action uploads them to your account.</p></details>
+  <details><summary>Can I compare more than two papers?</summary><p>The quick tool compares two. A free account lets you compare up to {{ plans.free.compare }} papers in the library. <a href="/pricing/">See library limits</a>.</p></details>
+</article>
+{% endblock %}

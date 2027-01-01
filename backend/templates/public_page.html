@@ -78,7 +78,7 @@
     @media (max-width:630px) {
       .site-nav {gap:10px}
       .site-nav .site-links {gap:14px;font-size:.86rem}
-      .site-nav .site-links a[href="/welcome/"],.site-nav .site-links a[href="/register/"] {display:none}
+      .site-nav .site-links .wide-nav {display:none}
     }
     @media (max-width:480px) {
       .site-nav {padding:16px}
@@ -92,7 +92,7 @@
   <header class="site-nav">
     <a class="brand" href="/welcome/"><img src="/icons/leaf.svg" alt="">Indexleaf</a>
     <nav class="site-links" aria-label="Site navigation">
-      <a href="/welcome/">Overview</a>
+      <a class="wide-nav" href="/welcome/">Overview</a>
       <a href="/compare-research-papers/">Compare papers</a>
       <a href="/pricing/">Pricing</a>
       {% if signed_in %}
@@ -100,7 +100,7 @@
         <a class="btn primary" href="/">Open library</a>
       {% else %}
         <a href="/login/">Log in</a>
-        {% if signup_available %}<a class="btn primary" href="/register/">Create free account</a>{% endif %}
+        {% if signup_available %}<a class="btn primary wide-nav" href="/register/">Create free account</a>{% endif %}
       {% endif %}
     </nav>
   </header>

@@ -1,5 +1,8 @@
 """Optional HTTPS preview. The local launcher always defaults to backend.settings."""
-from django.core.exceptions import ImproperlyConfigured
+import re
+from email.utils import parseaddr
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import validate_email
 import dj_database_url
 from .settings import *  # noqa: F403
 
@@ -56,6 +59,9 @@ if email_host:
     EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "").strip()
     EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
     EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").strip().lower() not in ("0", "false", "no")
+    EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL") == "1"
+    if EMAIL_USE_TLS and EMAIL_USE_SSL:
+        raise ImproperlyConfigured("Use either STARTTLS or implicit TLS for SMTP.")
     EMAIL_TIMEOUT = 15
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", DEFAULT_FROM_EMAIL).strip() or DEFAULT_FROM_EMAIL
 REQUIRE_EMAIL_VERIFICATION = os.environ.get("INDEXLEAF_REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
@@ -95,6 +101,45 @@ for _tier, _tier_url in CHECKOUT_URLS.items():
 if BILLING_PORTAL_URL and not BILLING_PORTAL_URL.startswith("https://"):
     raise ImproperlyConfigured("INDEXLEAF_BILLING_PORTAL_URL must use https://.")
 CONTACT_EMAIL = os.environ.get("INDEXLEAF_CONTACT_EMAIL", "").strip()
+
+OPERATOR_NAME = os.getenv("INDEXLEAF_OPERATOR_NAME", "").strip()
+OPERATOR_ADDRESS = os.getenv("INDEXLEAF_OPERATOR_ADDRESS", "").strip()
+POLICY_APPROVED = os.getenv("INDEXLEAF_POLICY_APPROVED") == "1"
+TRUST_LOCAL_PROXY = os.getenv("INDEXLEAF_TRUST_LOCAL_PROXY") == "1"
+if POLICY_APPROVED:
+    required("INDEXLEAF_OPERATOR_NAME")
+    try:
+        validate_email(required("INDEXLEAF_CONTACT_EMAIL"))
+    except ValidationError as exc:
+        raise ImproperlyConfigured("Set a valid public contact address.") from exc
+if REGISTRATION_OPEN and not SIGNUP_CODE:
+    if not POLICY_APPROVED or not REQUIRE_EMAIL_VERIFICATION:
+        raise ImproperlyConfigured("Public signup requires approved policy pages and email verification.")
+    try:
+        validate_email(parseaddr(required("DEFAULT_FROM_EMAIL"))[1])
+    except ValidationError as exc:
+        raise ImproperlyConfigured("Set a valid sender address.") from exc
+    if not (EMAIL_USE_TLS or EMAIL_USE_SSL):
+        raise ImproperlyConfigured("Use encrypted SMTP for public signup.")
+
+if BILLING_PROVIDER == "razorpay":
+    RAZORPAY_MODE = os.getenv("INDEXLEAF_RAZORPAY_MODE", "test").strip()
+    RAZORPAY_KEY_ID = required("INDEXLEAF_RAZORPAY_KEY_ID")
+    RAZORPAY_KEY_SECRET = required("INDEXLEAF_RAZORPAY_KEY_SECRET")
+    RAZORPAY_CHECKOUT = os.getenv("INDEXLEAF_RAZORPAY_CHECKOUT") == "1"
+    if RAZORPAY_MODE not in ("test", "live") or not RAZORPAY_KEY_ID.startswith(f"rzp_{RAZORPAY_MODE}_"):
+        raise ImproperlyConfigured("Razorpay key and environment must match.")
+    if required("INDEXLEAF_BILLING_WEBHOOK_SECRET") in (RAZORPAY_KEY_SECRET, SECRET_KEY):
+        raise ImproperlyConfigured("Choose a separate webhook signing secret.")
+    RAZORPAY_PLANS = {tier: os.getenv(f"INDEXLEAF_RAZORPAY_PLAN_{tier.upper()}", "").strip()
+                       for tier in CHECKOUT_URLS}
+    ids = [key for key in RAZORPAY_PLANS.values() if key]
+    if not ids or len(ids) != len(set(ids)) or any(not re.fullmatch(r"plan_[A-Za-z0-9]+", key) for key in ids):
+        raise ImproperlyConfigured("Configure at least one distinct Razorpay plan ID.")
+    if RAZORPAY_CHECKOUT and RAZORPAY_MODE == "live" and not (POLICY_APPROVED and REQUIRE_EMAIL_VERIFICATION):
+        raise ImproperlyConfigured("Live checkout requires approved policy pages and email verification.")
+    if RAZORPAY_CHECKOUT and RAZORPAY_MODE == "test" and REGISTRATION_OPEN and not SIGNUP_CODE:
+        raise ImproperlyConfigured("Only enable test checkout on an isolated, private instance.")
 
 # Only use behind a trusted reverse proxy that sets X-Forwarded-Proto itself.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

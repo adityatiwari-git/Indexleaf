@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib.auth.views import LogoutView
 from django.db import DatabaseError
 from django.http import JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import path, re_path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
@@ -20,6 +20,8 @@ from .models import Library
 @never_cache
 @require_safe
 def home(request):
+    if settings.HOSTED and not request.user.is_authenticated and request.GET.get("guest") != "1":
+        return redirect("/welcome/")
     access = {
         "current": plan_for(request.user),
         "plans": PLANS,
@@ -70,9 +72,14 @@ urlpatterns = [
     path("welcome/", pages.welcome, name="welcome"),
     path("pricing/", pages.pricing, name="pricing"),
     path("terms/", pages.terms, name="terms"),
+    path("contact/", pages.policy_page, {"doc": "contact"}, name="contact"),
+    path("refunds/", pages.policy_page, {"doc": "refunds"}, name="refunds"),
+    path("about/", pages.policy_page, {"doc": "about"}, name="about"),
     path("privacy/", pages.privacy, name="privacy"),
     path("account/", pages.account_settings, name="account-settings"),
     path("account/billing/checkout/", pages.billing_checkout, name="billing-checkout"),
+    path("account/billing/resume/", pages.billing_resume, name="billing-resume"),
+    path("account/billing/stop/", pages.billing_stop, name="billing-stop"),
     path("account/billing/cancel/", pages.billing_cancel, name="billing-cancel"),
     path("account/billing/status/", pages.billing_status, name="billing-status"),
     path("account/export/", pages.account_export, name="account-export"),

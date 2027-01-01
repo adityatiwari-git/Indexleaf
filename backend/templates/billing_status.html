@@ -4,6 +4,7 @@
 <div class="account-wrap" style="max-width:640px">
   <h1 style="margin-bottom:8px">Billing status</h1>
   <section class="site-card" style="margin-top:18px">
+    {% if billing.canStopRenewal %}<a href="/account/#stop-renewal">Manage renewal in Account settings</a>{% endif %}
     {% if view_state == "confirmed" %}
       <span class="site-badge">Payment confirmed</span>
       <h2>{{ billing.plan.name }} is active</h2>
@@ -39,6 +40,13 @@
       <h2>Waiting for your payment provider</h2>
       <p>We haven't received final confirmation yet.{% if latest_checkout and latest_checkout.expires_at %} This attempt expires {{ latest_checkout.expires_at|date:"M j, Y H:i" }} UTC if unpaid.{% endif %} Your Free library remains available in the meantime.</p>
       <div class="site-cta" style="margin-top:8px">
+        {% if billing.pendingCheckout and latest_checkout.provider == "razorpay" and latest_checkout.subscription_id and live_billing %}
+          <form method="post" action="/account/billing/resume/">
+            {% csrf_token %}
+            <input type="hidden" name="attempt" value="{{ latest_checkout.reference }}">
+            <button class="btn primary" type="submit">Resume checkout</button>
+          </form>
+        {% endif %}
         {% if resume_url %}<a class="btn primary" href="{{ resume_url }}">Resume checkout</a>{% endif %}
         <a class="btn outline" href="/account/billing/status/{% if latest_checkout %}?attempt={{ latest_checkout.reference }}{% endif %}">Refresh status</a>
         {% if billing.pendingCheckout %}

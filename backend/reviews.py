@@ -184,7 +184,7 @@ def validate_review_data(data):
     if not title or len(title) > 300:
         raise serializers.ValidationError("Enter a review title up to 300 characters.")
     try:
-        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     except (ValueError, RecursionError):
         raise serializers.ValidationError("Invalid review content.")
     # PostgreSQL jsonb rejects NUL in keys and values. Ignore escaped literal backslashes.
@@ -222,6 +222,11 @@ def validate_review_data(data):
     record_ids = {r["id"] for r in records}
     for rec in records:
         require(strings(rec.get("searchIds", [])), "Invalid search links.")
+        before = rec.get("beforeMerge")
+        if before is not None:
+            require(isinstance(before, dict) and strings(before.get("searchIds")) and strings(before.get("missing"))
+                    and (before.get("paperId") is None or isinstance(before["paperId"], str)),
+                    "Invalid duplicate provenance.")
         for field in ("title", "authors", "journal", "doi", "pmid", "openalex", "source", "ftReason",
                       "studyId", "duplicateOf", "paperId"):
             require(rec.get(field) is None or isinstance(rec[field], str), f"Invalid record field: {field}.")
@@ -289,14 +294,21 @@ def remap_review_backup(payload):
 
     new_records = []
     for r in raw_records:
-        new_records.append({
+        remapped_record = {
             **r,
             "id": rec_map[r.get("id")],
             "paperId": None,  # Never link foreign library IDs across accounts.
             "searchIds": [search_map[sid] for sid in (r.get("searchIds") or []) if sid in search_map],
             "duplicateOf": rec_map.get(r.get("duplicateOf")) if r.get("duplicateOf") else None,
             "studyId": study_map.get(r.get("studyId")) if r.get("studyId") else None,
-        })
+        }
+        before = r.get("beforeMerge")
+        if before is not None:
+            remapped_record["beforeMerge"] = {
+                **before, "paperId": None,
+                "searchIds": [search_map[sid] for sid in before["searchIds"] if sid in search_map],
+            }
+        new_records.append(remapped_record)
 
     new_occurrences = []
     for o in (src.get("occurrences") or []):

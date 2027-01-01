@@ -396,7 +396,7 @@ function screeningTab(rv, flow, state) {
             ${options(EXCLUSION_REASONS, rec.ftReason)}
           </select>
         </label>
-        <label>Note (required if Other)<textarea name="note" rows="2">${esc(state.revExcludeNote ?? rec.ftNote)}</textarea></label>
+        <label>Note (required if Other)<textarea name="note" data-note-rec="${esc(rec.id)}" data-stage="ft" rows="2">${esc(state.revExcludeNote ?? rec.ftNote)}</textarea></label>
         <div class="form-buttons">${button("rev-exclude-cancel", "Cancel", "", "light")}<button class="btn delete">Confirm exclusion</button></div>
       </form>` : ""
 
@@ -418,7 +418,7 @@ function screeningTab(rv, flow, state) {
       ${ftControls}
       <p class="scr-abstract">${rec.abstract ? esc(rec.abstract) : `<em class="ev-missing">No abstract supplied. Check the source link or attach a PDF.</em>`}</p>
       ${excluding ? "" : `<div class="rev-form">
-        <label>${stage === "ta" ? "Screening" : "Full-text"} note<textarea id="rev-screen-note" rows="2" placeholder="Optional reasoning for this decision…">${esc(currentNote)}</textarea></label>
+        <label>${stage === "ta" ? "Screening" : "Full-text"} note<textarea id="rev-screen-note" data-note-rec="${esc(rec.id)}" data-stage="${stage}" rows="2" placeholder="Optional reasoning for this decision…">${esc(currentNote)}</textarea></label>
       </div>
       <div class="scr-actions">
         ${button("rev-decide", "Include (I)", "Check", "scr-include", `${rec.id}|include`)}

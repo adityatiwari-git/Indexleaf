@@ -10,8 +10,8 @@
       <a class="btn primary" href="/">Open your library</a>
       <a class="btn outline" href="/account/">Account settings</a>
     {% else %}
-      <a class="btn primary" href="/register/">Start free</a>
-      <a class="btn outline" href="/">Try guest library (no signup)</a>
+      {% if signup_available %}<a class="btn primary" href="/register/">Start free</a>{% else %}<a class="btn primary" href="/login/">Sign in</a>{% endif %}
+      <a class="btn outline" href="/?guest=1">Try guest library (no signup)</a>
     {% endif %}
   </div>
 </section>

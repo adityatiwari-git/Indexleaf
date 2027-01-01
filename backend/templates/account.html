@@ -36,6 +36,7 @@
                 {% for error in field.errors %}<p class="auth-error" role="alert">{{ error }}</p>{% endfor %}
               </div>
             {% endfor %}
+            {% if register %}<p>By creating an account you agree to the <a href="/terms/">Terms</a> and acknowledge the <a href="/privacy/">Privacy Policy</a>.</p>{% endif %}
             <button class="primary btn" type="submit">{% if submit_label %}{{ submit_label }}{% elif register %}Create account{% else %}Log in{% endif %}</button>
           </form>
         {% endif %}

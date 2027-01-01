@@ -2,6 +2,10 @@
 
 Indexleaf is a reading desk for research papers. Bring in a folder of PDFs or a list of references, take notes and compare studies side by side. You can use a guest library or register with an email and password.
 
+## Hosting Indexleaf
+
+The [commercial launch checklist](docs/LAUNCH_CHECKLIST.md) covers domain setup, email verification, operator details, a separate Razorpay sandbox and the go-live checks. The [Ubuntu VPS guide](deploy/vps/README.md) includes installation, automatic HTTPS, PostgreSQL, backups and recovery. Local operation stays free of payment requests. The optional hosted checkout is INR only and defaults to off.
+
 ## Start on Windows
 
 1. Install Python 3.10 or newer if it isn't on your computer. If the old version of Indexleaf is running, press **Ctrl+C** in its terminal.
@@ -165,7 +169,7 @@ Review API clients must send the latest integer `revision` in the JSON body when
 - PDF text extraction covers up to 400 pages per file. Scans without a text layer need OCR elsewhere. Check the source before quoting, especially for equations and papers with multiple columns.
 - Online search returns up to 10 results per query from PubMed, Crossref, or OpenAlex. A 10-result preview is labelled partial when provider totals are higher or unknown.
 - Phrase search is literal and case-insensitive. Compare and Insights show up to four excerpts per paper. Insights lists up to 30 matching papers.
-- Paid plan previews (Starter `₹19` / `US$1`, Pro `₹79` / `US$3`, Researcher `₹149` / `US$6` per 30 days) have **no live billing or checkout active** until a provider is configured and sandbox-tested. Deleting an Indexleaf account does not automatically cancel an external subscription; Account settings shows a warning and confirmation checkbox whenever an external subscription may still bill. Generating a PRISMA diagram does not certify review quality.
+- Paid plan previews (Starter `₹19` / `US$1`, Pro `₹79` / `US$3`, Researcher `₹149` / `US$6` per 30 days) have **no live billing or checkout active** until a provider is configured and sandbox-tested. Razorpay users must resolve checkout and end their subscription before deleting the account. Other provider accounts display a warning because account deletion does not cancel external billing. Generating a PRISMA diagram does not certify review quality.
 - Local rate limiting and conflict detection use in-process locks and per-record `revision` counters; multi-worker hosting needs shared storage (e.g., Redis) and object storage (S3/R2) for PDFs.
 
 ## Third-party licenses

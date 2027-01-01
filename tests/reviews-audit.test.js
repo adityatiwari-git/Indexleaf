@@ -507,3 +507,53 @@ test("New reviews can start from the current selection and legacy account JSON i
   const legacy = {format: "Indexleaf-Account-Export-1", papers: [{title: "Paper", notes: "Notes"}]}
   assert.equal(restoreBackup(JSON.stringify(legacy)).papers[0].notes, "Notes")
 })
+
+test("a delayed tab save cannot redraw a newly typed setup draft", async () => {
+  const env = setupDom()
+  try {
+    const a = await import("../app/js/review-actions.js")
+    const state = { review: createExampleReview(), revRevision: 1, email: "reader@example.test", revTab: "screening" }
+    const delayed = deferred()
+    const draws = []
+    globalThis.fetch = async () => delayed.promise
+    const ctx = { state, renderContent() { draws.push(state.revTab) }, notify() {} }
+    const save = a.handleReviewAction("rev-tab", "overview", ctx)
+    assert.deepEqual(draws, ["overview"])
+    delayed.resolve(Response.json({review:state.review, revision:2}))
+    await save
+    assert.deepEqual(draws, ["overview"])
+    assert.equal(state.revRevision, 2)
+  } finally {
+    env.restore()
+  }
+})
+
+test("leaving a note field or changing retrieval status preserves the note without deciding a record", async () => {
+  const env = setupDom()
+  try {
+    const a = await import("../app/js/review-actions.js")
+    const state = { review: createExampleReview(), revRevision: 1, email: "reader@example.test", revTab:"screening",
+      revStage:"ft", revFilter:"all", papers:[] }
+    const ctx = { state, renderContent() {}, notify() {} }
+    const record = state.review.records.find(r => r.ftDecision === "include")
+    const html = reviewWorkspacePage(state)
+    assert.match(html, new RegExp('data-note-rec="' + record.id + '" data-stage="ft"'))
+    const writes = []
+    globalThis.fetch = async (_url, opts) => {
+      const {review, revision} = JSON.parse(opts.body)
+      writes.push(review)
+      return Response.json({review, revision:revision + 1})
+    }
+    const note = "Check supplement, page 6"
+    await a.handleScreeningNoteChange({dataset:{noteRec:record.id, stage:"ft"}, value:note}, ctx)
+    assert.equal(writes[0].decisionHistory.length, state.review.decisionHistory.length)
+    assert.equal(writes[0].records.find(r => r.id === record.id).ftDecision, "include")
+    await a.handleReviewAction("rev-retrieval", record.id + "|sought", ctx)
+    const updated = writes[1].records.find(r => r.id === record.id)
+    assert.equal(updated.ftNote, note)
+    assert.equal(updated.ftDecision, "")
+    assert.equal(updated.screenNotes, record.screenNotes)
+  } finally {
+    env.restore()
+  }
+})

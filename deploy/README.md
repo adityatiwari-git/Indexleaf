@@ -1,4 +1,6 @@
-# Indexleaf test deployment
+# Indexleaf deployment
+
+For commercial hosting use the [VPS guide](vps/README.md) and [payment and launch checklist](../docs/LAUNCH_CHECKLIST.md). The remaining instructions also cover the optional Render pilot.
 
 These files are optional. To keep running locally, use `Start-Indexleaf.bat` or `python run.py`. No hosting account, invitation code or new Python packages are needed for the local app.
 
@@ -16,6 +18,9 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `DATABASE_URL` | A private PostgreSQL connection URL. Use the internal address for services in the same region. |
 | `INDEXLEAF_SECRET_KEY` | A stable, unique random value of at least 50 characters. Leave it in the host's secret store. |
 | `INDEXLEAF_SIGNUP_CODE` | A private invitation of at least 12 characters. A configured code takes precedence over public signup. |
+| `INDEXLEAF_OPERATOR_NAME`, `INDEXLEAF_OPERATOR_ADDRESS`, `INDEXLEAF_CONTACT_EMAIL` | The public operator and support details. An address is optional. |
+| `INDEXLEAF_POLICY_APPROVED` | Only set to `1` after reviewing and approving public policies. Public signup also requires SMTP verification with a configured sender and encrypted transport. |
+| `INDEXLEAF_TRUST_LOCAL_PROXY` | Set to `1` only for a direct loopback proxy that overwrites X-Forwarded-For with one client address. |
 | `INDEXLEAF_PUBLIC_SIGNUP` | With the invitation removed, set to `1` to open registration. Leave both unset to allow existing logins only. |
 | `INDEXLEAF_HOST` | Exact hostname, without a scheme, path, port or wildcard. Defaults to `RENDER_EXTERNAL_HOSTNAME` on Render. |
 | `PORT` | HTTP port assigned by the platform. |
@@ -28,12 +33,13 @@ Use a fresh test database and practice documents. There is no automatic upload o
 | `S3_ENDPOINT_URL` / `S3_REGION` | Optional S3 endpoint URL (required for Cloudflare R2) and region (default `auto`). |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Optional private object-storage credentials kept in the host's secret store. |
 | `S3_PREFIX` | Optional object key prefix (default `documents`). |
+| `INDEXLEAF_RAZORPAY_MODE`, `INDEXLEAF_RAZORPAY_CHECKOUT` | Modes are `test` or `live`. Use `0` to stop new checkouts while keeping callbacks active. [Keys and plan IDs](../docs/LAUNCH_CHECKLIST.md) are needed with the Razorpay provider. |
 | `INDEXLEAF_BILLING_PROVIDER` | Optional billing provider adapter (`preview`, `razorpay`, `lemonsqueezy`, or `paddle`). Defaults to `preview`, which disables checkout and webhooks. |
 | `INDEXLEAF_BILLING_WEBHOOK_SECRET` | Optional HMAC-SHA256 secret for `POST /api/billing/webhook/` (verifies `X-Razorpay-Signature`, `X-Signature`, `Paddle-Signature`, or `X-Indexleaf-Signature`). Unset returns `503`. |
 | `INDEXLEAF_PADDLE_WEBHOOK_TOLERANCE` | Optional Paddle `ts` freshness window in seconds (default `5`, matching official Paddle SDKs). |
 | `INDEXLEAF_LEMONSQUEEZY_VARIANT_STARTER` / `_PRO` / `_RESEARCHER` | Use the distinct numeric product variant ID for each offered tier. A missing ID disables checkout for that tier. Duplicate or nonnumeric IDs prevent startup. |
 | `INDEXLEAF_LEMONSQUEEZY_TEST_MODE` | Set to `1` only on an isolated sandbox with its own database, checkout links, variant IDs and webhook secret. Events must match the configured mode. Defaults to live events when the provider is enabled. |
-| `INDEXLEAF_CHECKOUT_URL_STARTER` / `_PRO` / `_RESEARCHER` | Optional `https://` hosted checkout links per paid tier (legacy `INDEXLEAF_CHECKOUT_URL` applies to `pro` only). Only `lemonsqueezy` hosted links are enabled here because they document `checkout[custom][account_ref]` round-trip into `meta.custom_data`. Razorpay and Paddle static links stay disabled until server-created checkout APIs are added. |
+| `INDEXLEAF_CHECKOUT_URL_STARTER` / `_PRO` / `_RESEARCHER` | Optional `https://` hosted checkout links per paid tier (legacy `INDEXLEAF_CHECKOUT_URL` applies to `pro` only). Only `lemonsqueezy` hosted links are enabled here because they document `checkout[custom][account_ref]` round-trip into `meta.custom_data`. Razorpay uses server-created subscriptions. Static Razorpay and Paddle links stay disabled. |
 | `INDEXLEAF_BILLING_PORTAL_URL` | Optional `https://` self-serve subscription management URL shown to active subscribers on `/account/` and inside the account-deletion warning. |
 | `INDEXLEAF_CONTACT_EMAIL` | Optional project contact email shown on legal pages and sent to NCBI/Crossref during online search. |
 
@@ -41,7 +47,7 @@ The host must terminate HTTPS and replace the forwarded protocol header. Keep th
 
 ## Storage and subscription checks
 
-**New stores** should keep `INDEXLEAF_BILLING_PROVIDER=preview`. [Lemon Squeezy closed new store signups and will stop processing payments on March 31, 2027](https://www.lemonsqueezy.com/blog/saying-goodbye-to-lemon-squeezy). The hosted-link configuration here is for existing stores during the transition. A new store needs a supported provider with server-created checkout, account binding and product verification. The Razorpay and Paddle adapters currently handle webhooks only.
+**New stores** should keep `INDEXLEAF_BILLING_PROVIDER=preview`. [Lemon Squeezy closed new store signups and will stop processing payments on March 31, 2027](https://www.lemonsqueezy.com/blog/saying-goodbye-to-lemon-squeezy). The hosted-link configuration here is for existing stores during the transition. The Razorpay integration provides server-created INR checkout and subscription cancellation. Paddle handles webhooks only.
 
 Run `python run.py migrate` before starting the updated service. Migration 0006 creates a queue of pending PDF deletions and records the latest subscription event time. Migration 0007 creates `CheckoutSession` records that bind checkout attempts to the authenticated account via `account_ref`. Migration 0008 adds checkout expiry, event ordering, a partial unique constraint allowing at most one pending checkout per user, and `UnmatchedBillingEvent` reconciliation records. Migration 0009 records payment reviews. Migration 0010 scopes event IDs to each provider and enforces one owner per nonempty provider subscription ID. Back up the database first. If multiple rows already claim the same provider and subscription ID, reconcile them against the provider before migrating.
 

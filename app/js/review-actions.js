@@ -7,7 +7,7 @@ import {
   decideFullText, decideTitleAbstract, exportEvidenceCsv, exportReviewBackup,
   exportScreeningCsv, exportSearchesCsv, findReviewDuplicates, linkReportsToStudy,
   prismaFlowSvg, prismaFlowText, restoreReviewBackup, saveEvidence, screeningQueue,
-  setRetrievalStatus, undoDuplicate, undoLastDecision, unlinkReportFromStudy, updateCriteria
+  nowIso, setRetrievalStatus, undoDuplicate, undoLastDecision, unlinkReportFromStudy, updateCriteria
 } from "./review-model.js"
 import { newReviewDialog } from "./reviews.js"
 import * as modal from "./dialogs.js"
@@ -289,7 +289,8 @@ export async function handleReviewAction(action, id, ctx) {
       state.revExcludeOpen = ""
       if (state.email && !state.revConflict) {
         const next = { ...state.review, lastStep: id }
-        await save(next, { quiet: true })
+        // Draw the destination now. A delayed response must not wipe the next draft.
+        return save(next)
       }
       return renderContent()
     }
@@ -355,7 +356,9 @@ export async function handleReviewAction(action, id, ctx) {
           })
           // Reuse the pending search run on retry so neither library nor review receives duplicates.
           if (!pendingImport || pendingImport.key !== key) {
-            const saved = await addPapersToLibrary(papers)
+            // Allocate the same IDs for both writes. Check review limits before saving
+            // anything to the library so an oversized search cannot leave orphan papers.
+            const rows = papers.map(p => ({ ...p, id: crypto.randomUUID() }))
             const next = addSearchRun(state.review, {
               source: meta?.source || "Online search",
               query: meta?.query || "",
@@ -363,8 +366,12 @@ export async function handleReviewAction(action, id, ctx) {
               displayedCount: meta?.displayedCount ?? papers.length,
               importMethod: "online",
               notes: "Added directly from Find papers.",
-              papers: saved || papers
+              papers: rows
             })
+            await addPapersToLibrary(rows)
+            if (state.review?.id !== next.id) {
+              return notify("Papers saved in your library. Reopen the original review to add them.")
+            }
             pendingImport = { key, count: papers.length, next }
           }
           const ok = await save(pendingImport.next)
@@ -552,7 +559,8 @@ export async function handleReviewSubmit(form, ctx) {
     case "rev-restore-form": {
       const file = fd.get("file")
       if (!file || !file.size) throw Error("Choose a review backup JSON file.")
-      if (file.size > 10 * 1024 * 1024) throw Error("Review backup exceeds 10 MB.")
+      // The exported envelope adds format and time metadata outside the 10 MB review.
+      if (file.size > 10 * 1024 * 1024 + 1024) throw Error("Review backup exceeds 10 MB.")
       const text = await file.text()
       const parsed = JSON.parse(text)
       // Client validates format immediately before sending to Django for server-side remapping.
@@ -686,6 +694,18 @@ export async function handleReviewImportFile(file, ctx) {
   })
   const ok = await persistReview(state, next, { renderContent, notify, showPlans })
   if (ok) notify(`Imported ${parsed.papers.length} records from ${file.name}`)
+}
+
+// Leaving a note field can be followed by Next, a filter change, or a retrieval
+// update instead of a decision. Save the note against the displayed record.
+export async function handleScreeningNoteChange(el, ctx) {
+  const { state, renderContent, notify, showPlans } = ctx
+  const { noteRec, stage } = el.dataset
+  if (!noteRec || !state.review) return
+  const field = stage === "ft" ? "ftNote" : "screenNotes"
+  const records = state.review.records.map(r => r.id === noteRec ? { ...r, [field]: el.value } : r)
+  const next = { ...state.review, records, updatedAt: nowIso() }
+  return persistReview(state, next, { renderContent, notify, showPlans, quiet: true })
 }
 
 export async function handleEvidenceCellChange(el, ctx) {

@@ -10,7 +10,8 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from rest_framework.exceptions import ValidationError
-from .accounts import is_email_verified
+from . import razorpay
+from .accounts import is_email_verified, rate_limited, record_attempt
 from .billing import (
     billing_summary, build_checkout_url, cancel_pending_checkout, checkout_url, checkout_urls,
     expire_stale_checkouts, has_external_subscription, start_or_resume_checkout,
@@ -29,10 +30,18 @@ def _public_context(request):
         "hosted": settings.HOSTED,
         "contact_email": settings.CONTACT_EMAIL,
         "live_billing": bool(urls),
-        "sandbox_billing": bool(urls) and settings.BILLING_PROVIDER == "lemonsqueezy" and settings.LEMONSQUEEZY_TEST_MODE,
+        "sandbox_billing": bool(urls) and (
+            (settings.BILLING_PROVIDER == "lemonsqueezy" and settings.LEMONSQUEEZY_TEST_MODE)
+            or (razorpay.configured() and settings.RAZORPAY_MODE == "test")),
+        "inr_checkout": razorpay.configured(),
+        "cycles": razorpay.CYCLES,
+        "operator_name": settings.OPERATOR_NAME,
+        "operator_address": settings.OPERATOR_ADDRESS,
+        "policy_approved": settings.POLICY_APPROVED,
         "checkout_url": checkout_url("pro"),
         "checkout_urls": urls,
         "signed_in": request.user.is_authenticated,
+        "signup_available": settings.REGISTRATION_OPEN,
     }
 
 
@@ -48,6 +57,11 @@ def pricing(request):
     if request.user.is_authenticated:
         context["billing"] = billing_summary(request.user)
     return render(request, "pricing.html", context)
+
+
+@require_safe
+def policy_page(request, doc):
+    return render(request, "legal.html", {**_public_context(request), "doc": doc})
 
 
 @require_safe
@@ -82,11 +96,17 @@ def account_settings(request):
 @require_POST
 def billing_checkout(request):
     """Atomically start one checkout session or redirect to existing status."""
+    if razorpay.configured():
+        if not is_email_verified(request.user):
+            return redirect("/verify-email/resend/")
+        if rate_limited(request, f"checkout-{request.user.pk}", limit=6):
+            return account_message(request, "Checkout paused", "Wait five minutes and check billing status.", 429)
+        record_attempt(request, f"checkout-{request.user.pk}")
     plan = str(request.POST.get("plan") or "pro").strip().lower()
     state, session, target = start_or_resume_checkout(request.user, plan=plan)
     if state == "created" and target:
         return redirect(target)
-    if state in ("pending", "review") and session:
+    if state in ("pending", "review", "failed") and session:
         return redirect(f"/account/billing/status/?attempt={session.reference}")
     return redirect("/account/billing/status/")
 
@@ -97,9 +117,50 @@ def billing_checkout(request):
 def billing_cancel(request):
     """Cancel an unresolved pending checkout attempt; never affects an active subscription."""
     attempt = str(request.POST.get("attempt") or "").strip()
+    session = CheckoutSession.objects.filter(user=request.user, reference=attempt,
+                                             provider="razorpay", status="pending").first()
+    if session:
+        try:
+            razorpay.cancel_attempt(session)
+        except razorpay.GatewayError:
+            return _gateway_failure(request)
+        return redirect("/account/billing/status/")
     canceled = cancel_pending_checkout(request.user, attempt)
     if canceled:
         return redirect(f"/account/billing/status/?attempt={canceled.reference}")
+    return redirect("/account/billing/status/")
+
+
+def _gateway_failure(request):
+    return account_message(request, "Check billing status",
+                           "Razorpay could not confirm the change. Check your current status before trying again. "
+                           "If you paid, contact support before starting another checkout.", 503)
+
+
+@never_cache
+@login_required
+@require_POST
+def billing_resume(request):
+    session = CheckoutSession.objects.filter(user=request.user, reference=request.POST.get("attempt"),
+                                             provider="razorpay", status="pending").first()
+    if not session or not is_email_verified(request.user):
+        return redirect("/account/billing/status/")
+    try:
+        return redirect(razorpay.resume(session) or "/account/billing/status/")
+    except razorpay.GatewayError:
+        return _gateway_failure(request)
+
+
+@never_cache
+@login_required
+@require_POST
+def billing_stop(request):
+    if request.POST.get("confirm") != "yes":
+        return account_message(request, "Confirmation required", "Confirm the cancellation in Account settings.", 400)
+    try:
+        razorpay.stop_renewal(request.user, request.POST.get("subscription", ""))
+    except razorpay.GatewayError:
+        return _gateway_failure(request)
     return redirect("/account/billing/status/")
 
 
@@ -237,6 +298,10 @@ def account_delete(request):
                     409,
                 )
             locked_sub = Subscription.objects.select_for_update().filter(user=locked_user).first()
+            if has_external_subscription(locked_sub) and locked_sub.provider == "razorpay":
+                return account_message(request, "Cancel your subscription first",
+                                       "Wait for your Razorpay subscription to end before deleting the account. "
+                                       "You can still export your work.", 409)
             if has_external_subscription(locked_sub) and request.POST.get("confirm_subscription_cancel") != "yes":
                 return account_message(
                     request,

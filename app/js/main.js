@@ -11,7 +11,7 @@ import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 import { capacityMessage, copyCandidates, copyForm, hasReports, planPanel, projectForm, projectList, shouldShowVerifyNotice, usage, verifyDismissKey } from "./plans.js"
 import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
-import { canLeaveReview, hasUnsavedReview, persistReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
+import { canLeaveReview, hasUnsavedReview, persistReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningNoteChange, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const access = JSON.parse($("#library-access").textContent)
@@ -594,7 +594,7 @@ function search(input) {
 function listen() {
   window.addEventListener("beforeunload", event => {
     const cell = document.activeElement
-    const editing = state.email && cell?.dataset.evRec && cell.value !== cell.defaultValue
+    const editing = state.email && (cell?.dataset.evRec || cell?.dataset.noteRec) && cell.value !== cell.defaultValue
     if (editing || hasUnsavedReview(state) || setupChanged()) {
       event.preventDefault()
       event.returnValue = true
@@ -657,6 +657,7 @@ function listen() {
       const btn = $('[data-do="rev-link-study"]')
       if (btn) btn.lastChild.textContent = `Link selected (${state.revStudyPick.length})`
     }
+    if (el.dataset.noteRec) handleScreeningNoteChange(el, reviewCtx()).catch(report)
     if (el.dataset.evRec) handleEvidenceCellChange(el, reviewCtx()).catch(report)
     if (el.dataset.pick) {
       const id = el.dataset.pick

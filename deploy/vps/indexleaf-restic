@@ -1,0 +1,7 @@
+#!/bin/bash
+# Operator helper for an isolated S3-compatible backup repository.
+set -euo pipefail
+exec systemd-run --quiet --wait --pipe --collect --uid=postgres --gid=postgres \
+  --working-directory=/var/backups/indexleaf --property=UMask=0077 \
+  --property=EnvironmentFile=/etc/indexleaf/offsite.env \
+  /usr/bin/restic --no-cache "$@"

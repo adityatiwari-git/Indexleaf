@@ -37,7 +37,7 @@ def build_archive(user):
             for item in shelf.reviews.order_by("key").iterator() if shelf else ():
                 manifest["reviewIds"].append(item.key)
                 data = {"format": BACKUP_FORMAT, "review": item.data}
-                archive.writestr(f"reviews/{item.key}.json", json.dumps(data, ensure_ascii=False))
+                archive.writestr(f"reviews/{item.key}.json", json.dumps(data, ensure_ascii=False, separators=(",", ":")))
             metadata = json.dumps(manifest, ensure_ascii=False).encode()
             if len(metadata) > MAX_LIBRARY:
                 raise BackupError("Library metadata exceeds the 128 MB backup limit.")

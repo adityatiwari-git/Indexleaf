@@ -254,3 +254,47 @@ test("large review views are bounded while evidence CSV keeps all reports", () =
   assert.equal((html.match(/data-rev-study=/g) || []).length, 50)
   assert.match(exportEvidenceCsv(rv), /Method 4999/)
 })
+
+test("undo detaches borrowed identifiers, search runs and PDF links after a chain of merges", () => {
+  let rv = createReview({ title: "Multiple sources" })
+  for (const [source, paper] of [
+    ["A", {id:"primary"}],
+    ["B", {id:"second", pmid:"1234"}],
+    ["C", {id:"pdf", doi:"10.1000/example", abstract:"A later abstract", pdf:true, pages:["1", "2"]}]
+  ]) rv = addSearchRun(rv, {source, papers:[{title:"Shared study title", ...paper}]})
+  const [a,b,c] = rv.records
+  rv = confirmDuplicate(rv, b.id, c.id)
+  rv = confirmDuplicate(rv, a.id, b.id)
+  assert.equal(rv.records[0].paperId, "pdf")
+  assert.equal(rv.records[0].pageCount, 2)
+  assert.equal(rv.records[0].searchIds.length, 3)
+  const restored = restoreReviewBackup(exportReviewBackup(rv))
+  const unmerged = undoDuplicate(restored, restored.records[2].id)
+  assert.equal(unmerged.records[0].paperId, null)
+  assert.equal(unmerged.records[0].doi, "")
+  assert.deepEqual(unmerged.records[0].searchIds, [restored.searches[2].id, restored.searches[1].id])
+
+  rv = undoDuplicate(rv, c.id)
+  assert.equal(rv.records[0].pmid, "1234")
+  assert.equal(rv.records[0].doi, "")
+  assert.equal(rv.records[0].abstract, "")
+  assert.equal(rv.records[0].paperId, "primary")
+  assert.equal(rv.records[0].hasPdf, false)
+  assert.equal(rv.records[0].pageCount, 0)
+  rv = undoLastDecision(rv)
+  assert.equal(rv.records[0].paperId, "pdf")
+  rv = undoLastDecision(rv)
+  assert.deepEqual(rv.records[0], a)
+  assert.equal(rv.records[1].paperId, "pdf")
+  rv = undoLastDecision(rv)
+  assert.deepEqual(rv.records, [a,b,c])
+})
+
+test("imports cannot exceed the review record, search or UTF-8 storage limit", () => {
+  const review = createReview({title:"Limits"})
+  assert.throws(() => addSearchRun(review, {papers:Array(5001).fill({})}), /5,000/)
+  assert.throws(() => addSearchRun({...review, searches:Array(200).fill({})}, {}), /200 saved searches/)
+  assert.throws(() => addSearchRun(review, {papers:[{abstract:"α".repeat(5*1024*1024)}]}), /10 MB/)
+  assert.deepEqual(review.records, [])
+  assert.deepEqual(review.searches, [])
+})

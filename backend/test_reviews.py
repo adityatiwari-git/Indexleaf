@@ -97,6 +97,7 @@ class ReviewApiTests(TestCase):
     def test_malformed_records_fail_before_saving_or_restoring(self):
         rv = sample_review()
         for invalid in ({"notes": "bad\x00text"}, {"records": [None]}, {"records": [{"id": "1"}, {"id": "1"}]},
+                        {"records": [{"id": "1", "beforeMerge": {"searchIds": [{}]}}]},
                         {"studies": ["cohort"]}, {"evidence": {"rec-0": {"fields": []}}},
                         {"records": [{"id": "1", "taDecision": "exclude", "ftDecision": "include"}]},
                         {"records": [{"id": "2", "taDecision": "include", "ftDecision": "exclude"}]},
@@ -182,6 +183,10 @@ class ReviewApiTests(TestCase):
     def test_restore_backup_remaps_ids_and_clears_foreign_paper_links(self):
         rv = sample_review()
         rv["records"][0]["paperId"] = "foreign-paper-id"
+        rv["records"][0]["beforeMerge"] = {
+            "paperId": "foreign-source", "searchIds": ["srch-1"], "missing": ["doi", "abstract"],
+            "hasPdf": False, "pageCount": 0,
+        }
         rv["decisionHistory"] = [{
             "id": "hist-old-1",
             "recordId": "rec-2",
@@ -197,6 +202,9 @@ class ReviewApiTests(TestCase):
         restored = res.json()["review"]
         self.assertNotEqual(restored["id"], rv["id"])
         self.assertTrue(all(r["paperId"] is None for r in restored["records"]))
+        original = restored["records"][0]["beforeMerge"]
+        self.assertIsNone(original["paperId"])
+        self.assertEqual(original["searchIds"], [restored["searches"][0]["id"]])
         new_study_id = restored["studies"][0]["id"]
         restored_hist = restored["decisionHistory"][0]
         self.assertNotEqual(restored_hist["id"], "hist-old-1")

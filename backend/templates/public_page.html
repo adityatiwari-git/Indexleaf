@@ -87,7 +87,7 @@
         <a class="btn primary" href="/">Open library</a>
       {% else %}
         <a href="/login/">Log in</a>
-        <a class="btn primary" href="/register/">Create free account</a>
+        {% if signup_available %}<a class="btn primary" href="/register/">Create free account</a>{% endif %}
       {% endif %}
     </nav>
   </header>
@@ -96,8 +96,11 @@
     <div class="site-footer-inner">
       <span>Indexleaf · Calm workspace for scientific literature</span>
       <div class="site-links">
-        <a href="/">Guest library</a>
+        <a href="/?guest=1">{% if signed_in %}Library{% else %}Guest library{% endif %}</a>
         <a href="/pricing/">Pricing</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/refunds/">Refunds</a>
         <a href="/privacy/">Privacy</a>
         <a href="/terms/">Terms</a>
       </div>

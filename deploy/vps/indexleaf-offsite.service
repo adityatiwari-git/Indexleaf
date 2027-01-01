@@ -1,0 +1,17 @@
+[Unit]
+Description=Copy Indexleaf backups to a private encrypted restic repository
+After=network-online.target indexleaf-backup.service
+ConditionFileNotEmpty=/etc/indexleaf/offsite.env
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+WorkingDirectory=/var/backups/indexleaf
+EnvironmentFile=/etc/indexleaf/offsite.env
+ExecStart=/usr/bin/restic --no-cache backup --tag indexleaf --exclude "*/.incomplete-*" /var/backups/indexleaf
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

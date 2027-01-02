@@ -22,6 +22,15 @@
 
   <section class="site-card" style="margin-bottom:18px">
     <h2>Plan &amp; subscription</h2>
+    {% if billing.canStopRenewal %}
+      <form id="stop-renewal" method="post" action="/account/billing/stop/" data-busy="Requesting cancellation…">
+        {% csrf_token %}
+        <input type="hidden" name="subscription" value="{{ billing.subscriptionId }}">
+        <label class="confirm-check"><input type="checkbox" name="confirm" value="yes" required>
+          Stop future charges. {% if billing.checkoutState == "active" %}Keep access through the current paid period.{% else %}Cancel the mandate immediately.{% endif %}</label>
+        <button class="btn outline" type="submit">Cancel renewal</button>
+      </form>
+    {% endif %}
     <p><strong>Current plan:</strong> {{ billing.plan.name }} ({{ paper_count }} of {{ billing.plan.papers }} personal papers · {{ review_count }} {{ review_count|pluralize:"review,reviews" }})</p>
     {% if billing.groupPreview %}
       <p><span class="site-badge">{{ billing.plan.name }} preview active</span> No billing is active for this preview account.</p>
@@ -55,6 +64,9 @@
     {% elif billing.checkoutState == "pending" %}
       <p><span class="site-badge draft">Awaiting confirmation</span> Free limits apply until your payment provider confirms activation.</p>
       <p><a href="/account/billing/status/">View billing status</a></p>
+    {% elif billing.checkoutState == "renewal_pending" %}
+      <p>Renewal confirmation needed. Check your existing subscription before paying again.</p>
+      <a class="btn outline" href="/account/billing/status/">Check renewal</a>
     {% elif billing.checkoutState == "paused" %}
       <p><span class="site-badge draft">Subscription paused</span> Free limits apply.</p>
       <div class="site-cta" style="margin-top:8px">
@@ -123,7 +135,9 @@
         </div>
       </div>
     {% endif %}
-    {% if billing.hasExternalSubscription %}
+    {% if billing.razorpayManaged %}
+      <p class="sub-delete-warning">Your subscription must end before you can delete this account. You can export your research now.</p>
+    {% elif billing.hasExternalSubscription %}
       <div class="sub-delete-warning" role="alert">
         <strong>Active external subscription ({{ billing.provider }})</strong>
         <p>Deleting your Indexleaf account does <strong>not</strong> automatically cancel your subscription with {{ billing.provider }}. You may continue to be billed until you cancel it directly with your payment provider.</p>
@@ -140,13 +154,13 @@
           <input id="delete-password" name="password" type="password" autocomplete="current-password" required>
         </div>
       </div>
-      {% if billing.hasExternalSubscription %}
+      {% if billing.hasExternalSubscription and not billing.razorpayManaged %}
         <label class="confirm-check" for="confirm-subscription-cancel">
           <input id="confirm-subscription-cancel" name="confirm_subscription_cancel" type="checkbox" value="yes" required>
           <span>I understand that deleting my Indexleaf account does not cancel my external subscription.</span>
         </label>
       {% endif %}
-      <button class="btn danger-btn" type="submit"{% if billing.pendingCheckout or billing.reviewCheckout %} disabled{% endif %}>Permanently delete my account</button>
+      <button class="btn danger-btn" type="submit"{% if billing.pendingCheckout or billing.reviewCheckout or billing.razorpayManaged %} disabled{% endif %}>Permanently delete my account</button>
     </form>
   </section>
 </div>

@@ -42,19 +42,33 @@ def is_email_verified(user):
     return bool(record and record.email_verified)
 
 
+def client_address(request):
+    """Caddy overwrites X-Forwarded-For with exactly one address on the VPS."""
+    from ipaddress import ip_address
+    peer = request.META.get("REMOTE_ADDR")
+    if settings.TRUST_LOCAL_PROXY and peer in {"127.0.0.1", "::1"}:
+        try:
+            return str(ip_address(request.META.get("HTTP_X_FORWARDED_FOR", "")))
+        except ValueError:
+            pass
+    return peer
+
+
 def rate_limited(request, scope, limit=12, window=300):
-    key = f"accounts:{scope}:{request.META.get('REMOTE_ADDR')}"
+    key = f"accounts:{scope}:{client_address(request)}"
     return cache.get(key, 0) >= limit
 
 
 def record_attempt(request, scope, window=300):
-    key = f"accounts:{scope}:{request.META.get('REMOTE_ADDR')}"
+    key = f"accounts:{scope}:{client_address(request)}"
     if not cache.add(key, 1, timeout=window):
         cache.incr(key)
 
 
 def deliver(**message):
     # An unavailable SMTP backend must not invalidate an already committed registration.
+    if settings.EMAIL_BACKEND == "django.core.mail.backends.dummy.EmailBackend":
+        return False
     try:
         if send_mail(**message):
             return True

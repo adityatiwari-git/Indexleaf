@@ -3,7 +3,9 @@ from io import StringIO
 from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.db import connection
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 
 from .models import Library, Paper
 from .tests import change, paper, pdf, token
@@ -94,6 +96,21 @@ class PlanTests(TestCase):
         self.assertEqual(change(self.client, papers=rows).status_code, 200)
         self.assertEqual(change(self.client, 1, papers=new_papers(1)).status_code, 400)
         self.assertEqual(len(self.library()["papers"]), 500)
+
+    def test_researcher_bulk_import_and_collection_move(self):
+        self.set_plan("researcher")
+        rows = new_papers(2000)
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(change(self.client, papers=rows).status_code, 200)
+        writes = [q for q in queries if q["sql"].startswith('INSERT INTO "backend_paper"')]
+        self.assertLessEqual(len(writes), 12)
+        changed = [dict(row, folder="Selected") for row in rows[:250]]
+        self.assertEqual(change(self.client, 1, papers=changed).status_code, 200)
+        self.assertEqual(change(self.client, 1, papers=rows).status_code, 409)
+        data = self.library()
+        self.assertEqual(data["revision"], 2)
+        self.assertEqual(len(data["papers"]), 2000)
+        self.assertEqual(sum(p.get("folder") == "Selected" for p in data["papers"]), 250)
 
     def test_projects_validate_ownership_and_comparison_size(self):
         rows = new_papers(5)

@@ -4,7 +4,6 @@ import re
 from uuid import uuid4
 from django.db import transaction
 from django.db.models import F
-from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.html import escape
@@ -16,7 +15,7 @@ from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
 from rest_framework.response import Response
 from .api import check_tab
 from .models import Library, Review
-from .plans import plan_for
+from .plans import has_reports, plan_for
 
 REVIEW_KEY = r"^(?:example-review-[a-z0-9-]+|rev-[0-9a-f-]{8,52})\Z"
 MAX_REVIEW_BYTES = 10 * 1024 * 1024
@@ -51,10 +50,11 @@ def compute_flow(review):
     ta_pending = [r for r in screened if not r.get("taDecision")]
 
     reports_unavailable = [r for r in ta_included if r.get("retrievalStatus") == "unavailable"]
-    reports_retrieved = [r for r in ta_included if r.get("retrievalStatus") == "retrieved" or r.get("ftDecision")]
+    reports_retrieved = [r for r in ta_included if r.get("retrievalStatus") != "unavailable"
+                         and (r.get("retrievalStatus") == "retrieved" or r.get("ftDecision"))]
     reports_retrieval_pending = [
         r for r in ta_included
-        if not r.get("retrievalStatus") or (r.get("retrievalStatus") == "sought" and not r.get("ftDecision"))
+        if r.get("retrievalStatus") in (None, "", "sought") and not r.get("ftDecision")
     ]
 
     ft_excluded = [r for r in reports_retrieved if r.get("ftDecision") == "exclude"]
@@ -179,18 +179,88 @@ def prisma_svg(review, flow):
 def validate_review_data(data):
     if not isinstance(data, dict):
         raise serializers.ValidationError("Review data must be an object.")
-    title = str(data.get("title") or "").strip()
+    title = data.get("title")
+    title = title.strip() if isinstance(title, str) else ""
     if not title or len(title) > 300:
         raise serializers.ValidationError("Enter a review title up to 300 characters.")
-    encoded = json.dumps(data)
-    if len(encoded.encode("utf-8")) > MAX_REVIEW_BYTES:
+    try:
+        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    except (ValueError, RecursionError):
+        raise serializers.ValidationError("Invalid review content.")
+    # PostgreSQL jsonb rejects NUL in keys and values. Ignore escaped literal backslashes.
+    if b"\\u0000" in encoded and b"\\u0000" in encoded.replace(b"\\\\", b""):
+        raise serializers.ValidationError("Review contains a null character.")
+    if len(encoded) > MAX_REVIEW_BYTES:
         raise serializers.ValidationError("Review exceeds the 10 MB storage limit.")
-    records = data.get("records") or []
-    searches = data.get("searches") or []
-    if not isinstance(records, list) or len(records) > MAX_RECORDS:
+    # Validate the same structure for API writes, individual JSON and account ZIP restores.
+    # Keep optional fields optional for older exports. Never silently discard bad rows.
+    def require(valid, message):
+        if not valid:
+            raise serializers.ValidationError(message)
+
+    def strings(items):
+        return isinstance(items, list) and all(isinstance(x, str) for x in items)
+
+    for field in ("records", "searches", "studies", "occurrences", "decisionHistory",
+                  "customFields", "criteriaHistory"):
+        items = data.get(field, [])
+        require(isinstance(items, list) and all(isinstance(x, dict) for x in items),
+                f"Invalid review field: {field}.")
+        if field == "criteriaHistory":
+            require(all(strings(x.get("fields", [])) for x in items), "Invalid criteria history.")
+            continue
+        prop = "key" if field == "customFields" else "id"
+        ids = [item.get(prop) for item in items]
+        require(all(isinstance(k, str) and k.strip() and "|" not in k for k in ids)
+                and len(ids) == len(set(ids)), f"Missing or repeated identifier in {field}.")
+    records = data.get("records", [])
+    searches = data.get("searches", [])
+    if len(records) > MAX_RECORDS:
         raise serializers.ValidationError(f"A review supports up to {MAX_RECORDS} records.")
-    if not isinstance(searches, list) or len(searches) > MAX_SEARCHES:
+    if len(searches) > MAX_SEARCHES:
         raise serializers.ValidationError(f"A review supports up to {MAX_SEARCHES} saved searches.")
+    record_ids = {r["id"] for r in records}
+    for rec in records:
+        require(strings(rec.get("searchIds", [])), "Invalid search links.")
+        before = rec.get("beforeMerge")
+        if before is not None:
+            require(isinstance(before, dict) and strings(before.get("searchIds")) and strings(before.get("missing"))
+                    and (before.get("paperId") is None or isinstance(before["paperId"], str)),
+                    "Invalid duplicate provenance.")
+        for field in ("title", "authors", "journal", "doi", "pmid", "openalex", "source", "ftReason",
+                      "studyId", "duplicateOf", "paperId"):
+            require(rec.get(field) is None or isinstance(rec[field], str), f"Invalid record field: {field}.")
+        duplicate = rec.get("duplicateOf")
+        require(not duplicate or (duplicate in record_ids and duplicate != rec["id"]), "Invalid duplicate link.")
+        for field in ("taDecision", "ftDecision"):
+            require(rec.get(field) in (None, "", "include", "exclude", "unsure"), "Invalid screening decision.")
+        retrieval = rec.get("retrievalStatus")
+        require(retrieval in (None, "", "retrieved", "unavailable", "sought"), "Invalid retrieval status.")
+        require(not rec.get("ftDecision") or (rec.get("taDecision") == "include" and retrieval != "unavailable"),
+                "A full-text decision requires an included, available report.")
+        require(rec.get("ftDecision") != "exclude" or (rec.get("ftReason") or "").strip(),
+                "Choose an exclusion reason for each excluded full text.")
+    for field in ("occurrences", "decisionHistory"):
+        for entry in data.get(field, []):
+            require(all(entry.get(k) is None or isinstance(entry[k], str)
+                        for k in ("recordId", "searchId", "undoneEntryId")), "Invalid history link.")
+            snapshot = entry.get("prevState") or {}
+            require(isinstance(snapshot, dict) and all(snapshot.get(k) is None or isinstance(snapshot[k], str)
+                    for k in ("studyId", "duplicateOf")), "Invalid decision snapshot.")
+    require(all(isinstance(st.get("label", ""), str) for st in data.get("studies", [])), "Invalid study label.")
+    require(strings(data.get("hiddenColumns", [])), "Invalid evidence columns.")
+    pairs = data.get("dismissedPairs", [])
+    require(strings(pairs) and all(len(pair.split("|")) == 2 and set(pair.split("|")) <= record_ids
+                                   for pair in pairs), "Invalid duplicate decisions.")
+    evidence = data.get("evidence", {})
+    require(isinstance(evidence, dict), "Invalid evidence table.")
+    for key, row in evidence.items():
+        require(key in record_ids and isinstance(row, dict) and isinstance(row.get("fields", {}), dict),
+                "Evidence must refer to a record in this review.")
+        require(all(isinstance(v, (str, int, float)) or v is None for v in row.get("fields", {}).values()),
+                "Invalid evidence value.")
+        page = row.get("sourcePage")
+        require(page is None or (type(page) is int and page > 0), "Invalid source page.")
     return title
 
 
@@ -224,14 +294,21 @@ def remap_review_backup(payload):
 
     new_records = []
     for r in raw_records:
-        new_records.append({
+        remapped_record = {
             **r,
             "id": rec_map[r.get("id")],
             "paperId": None,  # Never link foreign library IDs across accounts.
             "searchIds": [search_map[sid] for sid in (r.get("searchIds") or []) if sid in search_map],
             "duplicateOf": rec_map.get(r.get("duplicateOf")) if r.get("duplicateOf") else None,
             "studyId": study_map.get(r.get("studyId")) if r.get("studyId") else None,
-        })
+        }
+        before = r.get("beforeMerge")
+        if before is not None:
+            remapped_record["beforeMerge"] = {
+                **before, "paperId": None,
+                "searchIds": [search_map[sid] for sid in before["searchIds"] if sid in search_map],
+            }
+        new_records.append(remapped_record)
 
     new_occurrences = []
     for o in (src.get("occurrences") or []):
@@ -286,10 +363,13 @@ def remap_review_backup(payload):
         "searches": new_searches,
         "studies": new_studies,
         "records": new_records,
+        "dismissedPairs": ["|".join(sorted(rec_map[k] for k in pair.split("|")))
+                           for pair in src.get("dismissedPairs", [])],
         "occurrences": new_occurrences,
         "evidence": new_evidence,
         "decisionHistory": new_history,
     }
+    validate_review_data(remapped)
     return new_key, remapped
 
 
@@ -307,7 +387,7 @@ def summary_dict(item):
             "identified": flow["identified"],
             "screenedTotal": flow["screenedTotal"],
             "taPending": flow["taPending"] + flow["taUnsure"],
-            "ftPending": flow["ftPending"] + flow["ftUnsure"],
+            "ftPending": flow["reportsRetrievalPending"] + flow["ftPending"] + flow["ftUnsure"],
             "includedReports": flow["includedReports"],
             "includedStudies": flow["includedStudies"],
             "isDraft": flow["isDraft"],
@@ -323,13 +403,22 @@ def reviews_list(request):
     shelf, _ = Library.objects.get_or_create(owner=request.user)
     if request.method == "GET":
         items = shelf.reviews.all().order_by("is_example", "-updated_at")
-        return Response({"reviews": [summary_dict(item) for item in items]})
+        return Response({"reviews": [summary_dict(item) for item in items.iterator(chunk_size=2)]})
 
+    if not isinstance(request.data, dict):
+        raise serializers.ValidationError("Send a review object.")
     data = request.data.get("review")
     title = validate_review_data(data)
     key = str(data.get("id") or f"rev-{uuid4()}")
     if len(key) > 60 or not re.match(REVIEW_KEY, key):
         raise serializers.ValidationError("Invalid review ID.")
+    return create_review(shelf, key, title, data)
+
+
+@transaction.atomic
+def create_review(shelf, key, title, data):
+    # Serialize creation, restore and the per-account limit check on PostgreSQL.
+    shelf = get_object_or_404(Library.objects.select_for_update(), pk=shelf.pk)
     if shelf.reviews.filter(key=key).exists():
         # Creating the demo review twice stays idempotent; normal reviews get a conflict.
         if data.get("isExample"):
@@ -352,28 +441,30 @@ def review_detail(request, key):
     item = get_object_or_404(Review, library__owner=request.user, key=key)
     if request.method == "GET":
         return Response({"review": item.data, "revision": item.revision})
+    expected = request.data.get("revision") if isinstance(request.data, dict) else None
+    if type(expected) is not int or not 0 <= expected <= 2147483647:
+        raise serializers.ValidationError("Include the current review revision.")
     if request.method == "DELETE":
-        # Deleting a review never removes original papers from Library.
-        item.delete()
+        deleted, _ = Review.objects.filter(pk=item.pk, revision=expected).delete()
+        if not deleted:
+            return Response({"detail": "This review changed. Reopen it before deleting."}, status=409)
         return Response({"deleted": key})
 
-    expected = request.data.get("revision")
     data = request.data.get("review")
-    if isinstance(expected, bool) or not isinstance(expected, int) or expected < 0:
-        raise serializers.ValidationError("Include the current review revision.")
     title = validate_review_data(data)
     data = {**data, "id": item.key, "title": title, "isExample": item.is_example}
     with transaction.atomic():
+        saved_at = timezone.now()
         updated = Review.objects.filter(pk=item.pk, revision=expected).update(
             title=title,
             data=data,
             revision=F("revision") + 1,
-            updated_at=timezone.now(),
+            updated_at=saved_at,
         )
         if not updated:
             return Response({"detail": "This review changed in another tab. Reload or copy your edits before saving."}, status=409)
-    item.refresh_from_db()
-    return Response({"review": item.data, "revision": item.revision, "updatedAt": item.updated_at.isoformat()})
+    # Never acknowledge a later writer's revision if it commits before this response.
+    return Response({"review": data, "revision": expected + 1, "updatedAt": saved_at.isoformat()})
 
 
 @never_cache
@@ -382,13 +473,8 @@ def review_detail(request, key):
 def review_restore(request):
     check_tab(request)
     shelf, _ = Library.objects.get_or_create(owner=request.user)
-    if shelf.reviews.count() >= MAX_REVIEWS:
-        raise serializers.ValidationError(f"You can store up to {MAX_REVIEWS} reviews per account.")
     new_key, remapped = remap_review_backup(request.data)
-    item = Review.objects.create(
-        library=shelf, key=new_key, title=remapped["title"], is_example=False, data=remapped, revision=1
-    )
-    return Response({"review": item.data, "revision": item.revision}, status=201)
+    return create_review(shelf, new_key, remapped["title"], remapped)
 
 
 @never_cache
@@ -396,23 +482,31 @@ def review_restore(request):
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def review_report(request, key):
     check_tab(request)
-    from .plans import has_reports
     if not has_reports(plan_for(request.user)):
         raise PermissionDenied("Consolidated review reports require Pro or Researcher.")
     item = get_object_or_404(Review, library__owner=request.user, key=key)
+    expected = request.data.get("revision") if hasattr(request.data, "get") else None
+    if expected is not None and str(expected) != str(item.revision):
+        return Response({"detail": "This review changed. Reload it before downloading a report."}, status=409)
     review = item.data
     flow = compute_flow(review)
     svg = prisma_svg(review, flow)
     records = review.get("records") or []
-    included = [r for r in records if not r.get("duplicateOf") and not r.get("otherRemoved") and r.get("ftDecision") == "include"]
+    included = [r for r in records if not r.get("duplicateOf") and not r.get("otherRemoved")
+                and r.get("taDecision") == "include" and r.get("retrievalStatus") != "unavailable"
+                and r.get("ftDecision") == "include"]
+    studies = {s["id"]: s.get("label") for s in review.get("studies", [])}
+    extra_fields = {"question": "Research question", "notes": "Reviewer notes", "dataset": "Dataset",
+                    "metric": "Evaluation metric", "baseline": "Comparison method", "validation": "Validation"}
+    extra_fields.update({c["key"]: c.get("label", c["key"]) for c in review.get("customFields", [])})
     ev_map = review.get("evidence") or {}
     evidence_rows = []
     for r in included:
         ev = ev_map.get(r["id"]) or {}
         fields = ev.get("fields") or {}
         source_type = ev.get("sourceType") or "abstract"
-        if source_type == "pdf" and ev.get("sourcePage"):
-            loc = f"PDF Page {ev['sourcePage']}"
+        if source_type == "pdf":
+            loc = f"PDF Page {ev['sourcePage']}" if ev.get("sourcePage") else "PDF (page unspecified)"
         elif source_type == "manual":
             loc = ev.get("sourceLabel") or "Manual reference"
         else:
@@ -423,7 +517,9 @@ def review_report(request, key):
             "year": r.get("year", ""),
             "journal": r.get("journal", ""),
             "doi": r.get("doi", ""),
-            "studyId": r.get("studyId") or "",
+            "studyId": studies.get(r.get("studyId")) or r.get("studyId") or "",
+            "additional": [(label, fields[k]) for k, label in extra_fields.items()
+                           if fields.get(k) not in (None, "")],
             "location": loc,
             "excerpt": ev.get("excerpt", ""),
             "interpretation": ev.get("interpretation", ""),
@@ -436,7 +532,7 @@ def review_report(request, key):
         })
     rec_titles = {r.get("id"): r.get("title", "") for r in records}
     history = [
-        {**h, "title": rec_titles.get(h.get("recordId"), "")}
+        {**h, "title": rec_titles.get(h.get("recordId"), h.get("recordId") or "Unknown record")}
         for h in (review.get("decisionHistory") or [])[:200]
     ]
     response = render(request, "review_report.html", {

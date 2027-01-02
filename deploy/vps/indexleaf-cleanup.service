@@ -1,0 +1,19 @@
+[Unit]
+Description=Expire Indexleaf sessions and retry pending PDF deletions
+After=network-online.target postgresql@16-main.service
+
+[Service]
+Type=oneshot
+User=indexleaf
+Group=indexleaf
+WorkingDirectory=/opt/indexleaf/app
+EnvironmentFile=/etc/indexleaf/indexleaf.env
+ExecStart=/opt/indexleaf/venv/bin/python run.py clearsessions
+ExecStart=/opt/indexleaf/venv/bin/python run.py retry_pdf_deletions
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/opt/indexleaf/app/.git
+ReadWritePaths=/var/lib/indexleaf

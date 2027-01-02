@@ -1,0 +1,7 @@
+#!/bin/bash
+# PID 1 parses the private EnvironmentFile exactly as it does for Gunicorn.
+set -euo pipefail
+exec systemd-run --quiet --wait --pipe --collect --uid=indexleaf --gid=indexleaf \
+  --working-directory=/opt/indexleaf/app --property=UMask=0077 \
+  --property=EnvironmentFile=/etc/indexleaf/indexleaf.env \
+  /opt/indexleaf/venv/bin/python run.py "$@"

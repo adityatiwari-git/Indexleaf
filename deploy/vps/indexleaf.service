@@ -1,0 +1,24 @@
+[Unit]
+Description=Indexleaf research library
+After=network-online.target postgresql@16-main.service
+Wants=network-online.target postgresql@16-main.service
+
+[Service]
+User=indexleaf
+Group=indexleaf
+WorkingDirectory=/opt/indexleaf/app
+EnvironmentFile=/etc/indexleaf/indexleaf.env
+ExecStart=/opt/indexleaf/venv/bin/gunicorn backend.wsgi:application --bind 127.0.0.1:8000 --forwarded-allow-ips 127.0.0.1 --workers 1 --threads 4 --timeout 120 --no-control-socket
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/opt/indexleaf/app/.git
+ReadWritePaths=/var/lib/indexleaf
+
+[Install]
+WantedBy=multi-user.target

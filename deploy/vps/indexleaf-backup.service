@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up Indexleaf PostgreSQL data locally
+After=postgresql@16-main.service
+OnSuccess=indexleaf-offsite.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+WorkingDirectory=/var/backups/indexleaf
+ExecStart=/bin/bash /opt/indexleaf/app/deploy/vps/backup.sh
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/indexleaf

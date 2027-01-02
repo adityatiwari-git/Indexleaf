@@ -1,0 +1,21 @@
+# Managed by Indexleaf on a dedicated VPS
+@HOST@ {
+    # Cover 100 MiB of PDFs plus extracted text and multipart overhead.
+    @regular not path /account/restore/
+    request_body @regular {
+        max_size 224MiB
+    }
+    request_body /account/restore/ {
+        max_size 1GiB
+    }
+
+    reverse_proxy 127.0.0.1:8000 {
+        # This machine is the public edge. Never forward caller-supplied IPs.
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto https
+        header_up -X-Forwarded-SSL
+        header_up -X-Forwarded-Protocol
+        header_up -Forwarded
+    }
+}

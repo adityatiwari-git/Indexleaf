@@ -2,8 +2,11 @@
 {% block title %}Pricing · Indexleaf{% endblock %}
 {% block content %}
 <section class="site-hero">
-  <span class="site-badge{% if not live_billing %} draft{% endif %}">{% if live_billing %}Subscriptions open{% else %}Billing preview — not charging yet{% endif %}</span>
+  <span class="site-badge{% if not live_billing or sandbox_billing %} draft{% endif %}">{% if sandbox_billing %}Test checkout only — no real charges{% elif live_billing %}Subscriptions open{% else %}Billing preview — not charging yet{% endif %}</span>
   <h1>Simple 30-day plans for every researcher</h1>
+  {% if inr_checkout %}
+  <p>Razorpay checkout is in INR. Each subscription renews every 30 days for up to {{ cycles }} payments, including the first. Cancel renewal from Account settings. <a href="/refunds/">Cancellation and refund details</a>.</p>
+  {% endif %}
   <p>Start free with full side-by-side comparison, note-taking, online search, and systematic review exports. Upgrade only when your library grows or you need printable consolidated reports.</p>
 </section>
 
@@ -22,13 +25,13 @@
     {% if signed_in %}
       <a class="btn outline" href="/account/" style="margin-top:auto">View your account</a>
     {% else %}
-      <a class="btn outline" href="/register/" style="margin-top:auto">Create free account</a>
+      {% if signup_available %}<a class="btn outline" href="/register/" style="margin-top:auto">Create free account</a>{% else %}<a href="/?guest=1">Try the guest library</a>{% endif %}
     {% endif %}
   </article>
 
   <article class="site-card">
     <h2>{{ plans.starter.name }}</h2>
-    <p class="site-price">₹{{ plans.starter.priceInr }}<small>per 30 days · US${{ plans.starter.priceUsd }} elsewhere</small></p>
+    <p class="site-price">₹{{ plans.starter.priceInr }}<small>per 30 days{% if not inr_checkout %} · US${{ plans.starter.priceUsd }} elsewhere{% endif %}</small></p>
     <p>For students and focused literature reviews needing extra room.</p>
     <ul class="site-list">
       <li>Up to {{ plans.starter.papers }} personal papers</li>
@@ -59,14 +62,14 @@
     {% elif signed_in %}
       <a class="btn outline" href="/account/" style="margin-top:auto">{% if billing.checkoutState == "active" %}View current plan{% else %}Check plan status{% endif %}</a>
     {% else %}
-      <a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>
+      {% if signup_available %}<a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>{% else %}<a href="/login/">Sign in</a>{% endif %}
     {% endif %}
   </article>
 
   <article class="site-card featured">
     <span class="site-badge">Most popular</span>
     <h2>{{ plans.pro.name }}</h2>
-    <p class="site-price">₹{{ plans.pro.priceInr }}<small>per 30 days · US${{ plans.pro.priceUsd }} elsewhere</small></p>
+    <p class="site-price">₹{{ plans.pro.priceInr }}<small>per 30 days{% if not inr_checkout %} · US${{ plans.pro.priceUsd }} elsewhere{% endif %}</small></p>
     <p>For thesis writers and active researchers managing larger libraries.</p>
     <ul class="site-list">
       <li>Up to {{ plans.pro.papers }} personal papers</li>
@@ -97,13 +100,13 @@
     {% elif signed_in %}
       <a class="btn outline" href="/account/" style="margin-top:auto">{% if billing.checkoutState == "active" %}View current plan{% else %}Check plan status{% endif %}</a>
     {% else %}
-      <a class="btn primary" href="/register/" style="margin-top:auto">Join free first</a>
+      {% if signup_available %}<a class="btn primary" href="/register/" style="margin-top:auto">Join free first</a>{% else %}<a href="/login/">Sign in</a>{% endif %}
     {% endif %}
   </article>
 
   <article class="site-card">
     <h2>{{ plans.researcher.name }}</h2>
-    <p class="site-price">₹{{ plans.researcher.priceInr }}<small>per 30 days · US${{ plans.researcher.priceUsd }} elsewhere</small></p>
+    <p class="site-price">₹{{ plans.researcher.priceInr }}<small>per 30 days{% if not inr_checkout %} · US${{ plans.researcher.priceUsd }} elsewhere{% endif %}</small></p>
     <p>For large systematic reviews and multi-year research archives.</p>
     <ul class="site-list">
       <li>Up to {{ plans.researcher.papers }} personal papers</li>
@@ -134,7 +137,7 @@
     {% elif signed_in %}
       <a class="btn outline" href="/account/" style="margin-top:auto">{% if billing.checkoutState == "active" %}View current plan{% else %}Check plan status{% endif %}</a>
     {% else %}
-      <a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>
+      {% if signup_available %}<a class="btn outline" href="/register/" style="margin-top:auto">Join free first</a>{% else %}<a href="/login/">Sign in</a>{% endif %}
     {% endif %}
   </article>
 </section>
@@ -145,7 +148,7 @@
   <table class="site-table">
     <thead><tr><th>Feature</th><th>Guest</th><th>Free</th><th>Starter</th><th>Pro</th><th>Researcher</th></tr></thead>
     <tbody>
-      <tr><td>Price (30 days)</td><td>Free</td><td>₹0</td><td>₹{{ plans.starter.priceInr }} (US${{ plans.starter.priceUsd }})</td><td>₹{{ plans.pro.priceInr }} (US${{ plans.pro.priceUsd }})</td><td>₹{{ plans.researcher.priceInr }} (US${{ plans.researcher.priceUsd }})</td></tr>
+      <tr><td>Price (30 days)</td><td>Free</td><td>₹0</td><td>₹{{ plans.starter.priceInr }}{% if not inr_checkout %} (US${{ plans.starter.priceUsd }}){% endif %}</td><td>₹{{ plans.pro.priceInr }}{% if not inr_checkout %} (US${{ plans.pro.priceUsd }}){% endif %}</td><td>₹{{ plans.researcher.priceInr }}{% if not inr_checkout %} (US${{ plans.researcher.priceUsd }}){% endif %}</td></tr>
       <tr><td>Personal papers (Trash counts)</td><td>{{ plans.guest.papers }}</td><td>{{ plans.free.papers }}</td><td>{{ plans.starter.papers }}</td><td>{{ plans.pro.papers }}</td><td>{{ plans.researcher.papers }}</td></tr>
       <tr><td>Compare side by side</td><td>{{ plans.guest.compare }}</td><td>{{ plans.free.compare }}</td><td>{{ plans.starter.compare }}</td><td>{{ plans.pro.compare }}</td><td>{{ plans.researcher.compare }}</td></tr>
       <tr><td>Online search &amp; saved projects</td><td>—</td><td>Included</td><td>Included</td><td>Included</td><td>Included</td></tr>
@@ -154,5 +157,5 @@
     </tbody>
   </table>
 </div>
-<p style="font-size:.88rem;color:var(--muted)">{% if live_billing %}Prices are billed per 30-day cycle.{% else %}Planned launch prices per 30-day cycle. Live checkout is disabled until payment provider setup and testing are complete.{% endif %}</p>
+<p style="font-size:.88rem;color:var(--muted)">{% if sandbox_billing %}Use test payment details only.{% elif live_billing %}Prices are billed per 30-day cycle.{% else %}Planned launch prices per 30-day cycle. Live checkout is disabled until payment provider setup and testing are complete.{% endif %}</p>
 {% endblock %}

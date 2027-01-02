@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{% block title %}Indexleaf{% endblock %}</title>
+  {% if description %}<meta name="description" content="{{ description }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:site_name" content="Indexleaf">{% endif %}
+  {% if canonical %}<link rel="canonical" href="{{ canonical }}">
+  <meta property="og:url" content="{{ canonical }}">{% endif %}
+  {% block head %}{% endblock %}
   <link rel="icon" href="/icons/leaf.svg">
   <link rel="stylesheet" href="/style/library.css">
   <link rel="stylesheet" href="/style/accounts.css">
@@ -14,6 +20,7 @@
     .site-nav .brand img {width:28px;height:28px}
     .site-links {display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:.93rem;font-weight:550}
     .site-links a {color:var(--text);text-decoration:none}
+    .site-links a.primary,.site-links a.primary:hover {color:white}
     .site-links a:hover {color:var(--green);text-decoration:underline;text-underline-offset:4px}
     .site-main {flex:1;max-width:1040px;width:100%;min-width:0;margin:0 auto;padding:28px 24px 64px}
     .account-wrap {max-width:780px;width:100%;min-width:0}
@@ -68,6 +75,11 @@
       .site-grid,.site-grid-4,.site-two {grid-template-columns:minmax(0,1fr)}
       .site-legal {padding:20px}
     }
+    @media (max-width:630px) {
+      .site-nav {gap:10px}
+      .site-nav .site-links {gap:14px;font-size:.86rem}
+      .site-nav .site-links .wide-nav {display:none}
+    }
     @media (max-width:480px) {
       .site-nav {padding:16px}
       .site-main {padding:20px 16px 48px}
@@ -80,14 +92,15 @@
   <header class="site-nav">
     <a class="brand" href="/welcome/"><img src="/icons/leaf.svg" alt="">Indexleaf</a>
     <nav class="site-links" aria-label="Site navigation">
-      <a href="/welcome/">Overview</a>
+      <a class="wide-nav" href="/welcome/">Overview</a>
+      <a href="/compare-research-papers/">Compare papers</a>
       <a href="/pricing/">Pricing</a>
       {% if signed_in %}
         <a href="/account/">Account</a>
         <a class="btn primary" href="/">Open library</a>
       {% else %}
         <a href="/login/">Log in</a>
-        <a class="btn primary" href="/register/">Create free account</a>
+        {% if signup_available %}<a class="btn primary wide-nav" href="/register/">Create free account</a>{% endif %}
       {% endif %}
     </nav>
   </header>
@@ -96,8 +109,12 @@
     <div class="site-footer-inner">
       <span>Indexleaf · Calm workspace for scientific literature</span>
       <div class="site-links">
-        <a href="/">Guest library</a>
+        <a href="/?guest=1">{% if signed_in %}Library{% else %}Guest library{% endif %}</a>
         <a href="/pricing/">Pricing</a>
+        <a href="/research-paper-analysis/">Paper analysis guide</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/refunds/">Refunds</a>
         <a href="/privacy/">Privacy</a>
         <a href="/terms/">Terms</a>
       </div>

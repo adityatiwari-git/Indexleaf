@@ -1,38 +1,50 @@
 {% extends "public_page.html" %}
-{% block title %}{% if doc == "privacy" %}Privacy Policy{% else %}Terms of Service{% endif %} · Indexleaf{% endblock %}
+{% block title %}{{ doc|title }} · Indexleaf{% endblock %}
 {% block content %}
 <article class="site-legal">
-  <span class="site-badge draft">Draft template — review before public launch</span>
-  {% if doc == "privacy" %}
-    <h1 style="margin:12px 0 8px">Privacy Policy</h1>
-    <p>This draft describes how Indexleaf handles account and research data. Replace contact details and complete a legal review before accepting public paid subscriptions.</p>
-    <h2>What we store</h2>
-    <ul>
-      <li><strong>Account data:</strong> Your email address, hashed password, email verification status, and subscription status.</li>
-      <li><strong>Research library &amp; reviews:</strong> Papers, metadata, extracted text, notes, saved comparisons, review screening decisions, evidence tables, and optional uploaded PDF files.</li>
-      <li><strong>Session cookies:</strong> Strictly necessary cookies for signing in and protecting forms against CSRF. No advertising trackers.</li>
-    </ul>
-    <h2>External services</h2>
-    <p>When you use online paper search, your search terms are sent to the provider you choose (PubMed, Crossref, or OpenAlex). Your saved papers, PDFs, and notes are never sent to those providers.</p>
-    <h2>Your data rights</h2>
-    <p>You keep ownership of your research notes and uploads. From <a href="/account/">Account settings</a>, you can export your library and reviews as a ZIP archive or permanently delete your account, papers, reviews, and attached PDFs.</p>
+  {% if not policy_approved %}<span class="site-badge draft">Draft template · Private preview</span>{% endif %}
+  {% if doc == "about" %}
+    <h1>About Indexleaf</h1>
+    <p>Indexleaf helps students and researchers collect references, read papers, compare findings, and track screening and evidence for a literature review.</p>
+    <p>The reviewer chooses which studies to include and checks the evidence. A generated report or flow diagram cannot certify the completeness of a search or the quality of a review.</p>
+    <p><a href="/welcome/">Explore the workspace</a> · <a href="/pricing/">Plans and limits</a></p>
+  {% elif doc == "contact" %}
+    <h1>Contact support</h1>
+    <p>For account access, billing, refunds, privacy requests or a problem with your library, use the contact details below.</p>
+    <p>Include the account email, the date and a short description. For a payment, include its reference. Keep passwords, one-time codes, card details, private papers and patient information out of your message.</p>
+  {% elif doc == "privacy" %}
+    <h1>Privacy Policy</h1>
+    <h2>What we store and why</h2>
+    <p>A guest library uses storage in this browser. A guest review lasts for this tab. Copying papers into a signed-in account uploads the selected papers, PDFs and notes to the account service.</p>
+    <p>Signed-in accounts store your email, password hash, verification and subscription status. To provide your workspace we store uploaded files, extracted text, metadata, notes, comparisons, search logs, decisions and evidence. We use session and form-protection cookies and temporarily count requests by IP address to limit abuse.</p>
+    <h2>Services that process data</h2>
+    <p>Hosting and backup services store account data. Our email service processes your address and transactional messages. Online searches send your query or identifier to your chosen database (PubMed, Crossref or OpenAlex). Search does not send your library or saved notes.</p>
+    <p>The checkout provider processes payment details. Indexleaf uses a checkout reference, plan, subscription and payment event identifiers, status, billing dates and any returned checkout email to reconcile access. Enter payment details only on the provider's checkout page.</p>
+    <h2>Control and deletion</h2>
+    <p>Account data stays in the service until you remove it or close your account. Moving a paper to Trash keeps it available for restoration. Separate reviews may retain citation details. Use <a href="/account/">Account settings</a> to export a ZIP or request deletion after resolving billing. External attachments may require deletion retries. Private backup copies age out under the operator's retention schedule. Payment and reconciliation records may remain with the provider or operator for accounting and disputes.</p>
+    <p>Contact support for access, corrections, deletion, a question about retention or a privacy concern. Do not upload identifiable patient data or files you lack permission to store.</p>
+  {% elif doc == "refunds" %}
+    <h1>Cancellations and refunds</h1>
+    <h2>Digital delivery</h2>
+    <p>Indexleaf is an online service. Your account changes to the selected tier after a verified payment. No physical products are shipped. If access is delayed, check <a href="/account/billing/status/">Billing status</a> and contact support before paying again.</p>
+    <h2>Stop renewal</h2>
+    <p>Use <a href="/account/">Account settings</a> to cancel renewal or open the provider's subscription controls. Keep the confirmation. If you cannot cancel online, contact support before your next payment. A cancellation stops future renewals once confirmed. Paid access continues through the confirmed period unless the provider ends it earlier.</p>
+    <h2>Request a refund</h2>
+    <p>Contact support with your account email, payment reference, date and reason. We review duplicate or incorrect charges, payments without service and other requests individually. Cancellation alone does not issue a refund. We communicate the outcome by email. Approved refunds go to the original payment method and processing times depend on the payment provider and bank. Your rights under applicable law remain unaffected.</p>
   {% else %}
-    <h1 style="margin:12px 0 8px">Terms of Service</h1>
-    <p>This draft summarizes the expected rules for using Indexleaf. Complete a legal review (including refund and tax terms for your payment provider) before opening live subscriptions.</p>
-    <h2>Your account &amp; content</h2>
-    <ul>
-      <li>You are responsible for keeping your password secure and for ensuring you have rights to upload any PDFs you store in Indexleaf.</li>
-      <li>You retain ownership of your notes, collections, and review decisions.</li>
-      <li>Export backups regularly — especially while Indexleaf operates in preview or pilot mode.</li>
-    </ul>
+    <h1>Terms of Service</h1>
+    <p>By creating an account you agree to these terms. Protect your login, keep your email current and contact us if someone else gains access.</p>
+    <h2>Your research</h2>
+    <p>You retain your rights to notes, papers and decisions. You give us permission to process and store them to provide, maintain and back up your workspace. Upload only material you have permission to use here. Keep independent backups. Check original papers and citations before publishing results.</p>
     <h2>Acceptable use</h2>
-    <p>Do not attempt to access other users' libraries, bypass upload limits, automate excessive requests against online search providers, or upload unlawful content.</p>
-    <h2>Subscriptions &amp; cancellation</h2>
-    <p>Paid plans are currently in preview mode and no charges are collected in this build. When live billing opens, you will be able to cancel anytime and export your data before closing your account.</p>
+    <p>Do not access other accounts, bypass limits, misuse search services or upload unlawful content. We may restrict access to address abuse, payment problems or threats to service availability. Contact us if you believe access was restricted in error.</p>
+    <h2>Plans and cancellation</h2>
+    {% if not live_billing %}<p>New subscriptions are currently closed.</p>{% endif %}
+    <p>See <a href="/pricing/">Pricing</a> for the price and limits of each plan. Review the amount, currency and renewal terms at checkout. A paid plan renews every 30 days until cancellation or its stated final cycle. If access expires, free limits apply to new imports and comparisons. You can export your work from Account settings.</p>
+    <p><a href="/refunds/">Cancellation and refund policy</a> · <a href="/privacy/">Privacy Policy</a></p>
   {% endif %}
-  {% if contact_email %}
-    <h2>Contact</h2>
-    <p>Questions: <a href="mailto:{{ contact_email }}">{{ contact_email }}</a></p>
-  {% endif %}
+  <h2>Service operator and support</h2>
+  {% if operator_name %}<p>{{ operator_name }}{% if operator_address %}<br>{{ operator_address }}{% endif %}</p>{% endif %}
+  {% if contact_email %}<p><a href="mailto:{{ contact_email }}">{{ contact_email }}</a></p>{% else %}<p>Support details are pending during private setup.</p>{% endif %}
 </article>
 {% endblock %}

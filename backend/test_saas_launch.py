@@ -20,6 +20,9 @@ from .plans import PLANS, has_reports, plan_for
 from .tests import EMAIL, PASS, register, token
 
 
+TEST_VARIANTS = {"starter": "101", "pro": "102", "researcher": "103"}
+
+
 def _paddle_sig(secret, ts, raw_body):
     digest = hmac.new(secret.encode("utf-8"), ts.encode("utf-8") + b":" + raw_body, hashlib.sha256).hexdigest()
     return f"ts={ts};h1={digest}"
@@ -91,7 +94,7 @@ class ProviderBillingAdapterTests(TestCase):
         self.assertEqual(res2.status_code, 200)
         self.assertEqual(plan_for(self.user), "free")
 
-    @override_settings(BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="ls_whsec_test")
+    @override_settings(LEMONSQUEEZY_VARIANTS=TEST_VARIANTS, BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="ls_whsec_test")
     def test_lemonsqueezy_webhook_activation_and_cancellation(self):
         session = _make_checkout(self.user, "lemonsqueezy", "ilc_ls_adapter")
         payload = {
@@ -102,7 +105,7 @@ class ProviderBillingAdapterTests(TestCase):
             },
             "data": {
                 "id": "sub_ls_1",
-                "attributes": {
+                "attributes": {"variant_id": 102, "test_mode": False,
                     "customer_id": "cust_ls_1",
                     "user_email": EMAIL,
                     "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
@@ -211,6 +214,7 @@ class BillingLinksTests(TestCase):
         self.assertNotContains(self.client.get("/pricing/"), "Upgrade to Pro")
 
     @override_settings(
+        LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
         BILLING_PROVIDER="lemonsqueezy",
         BILLING_WEBHOOK_SECRET="ls_whsec_live",
         CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -271,7 +275,7 @@ class SubscriptionLifecycleTests(TestCase):
         self.assertEqual(plan_for(self.user), "free")
         self.assertNotContains(self.client.get("/account/"), "Renews")
 
-    @override_settings(BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="only-for-tests", CHECKOUT_URL="")
+    @override_settings(LEMONSQUEEZY_VARIANTS=TEST_VARIANTS, BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="only-for-tests", CHECKOUT_URL="")
     def test_secret_without_checkout_is_preview(self):
         self.assertNotContains(self.client.get("/pricing/"), "Subscriptions open")
         self.assertNotContains(self.client.get("/account/"), "Choose a plan")
@@ -297,13 +301,14 @@ class SubscriptionLifecycleTests(TestCase):
             }, stage)
         self.assertEqual(plan_for(self.user), "pro")
 
+    @override_settings(LEMONSQUEEZY_VARIANTS=TEST_VARIANTS)
     def test_lemonsqueezy_access_continues_until_actual_expiry(self):
         session = _make_checkout(self.user, "lemonsqueezy", "ilc_ls_life")
         for i, stage in enumerate(["created", "cancelled", "expired"]):
             meta = {"event_name": "subscription_" + stage, "event_id": stage}
             if i == 0:
                 meta["custom_data"] = {"account_ref": session.reference, "user_email": EMAIL}
-            attrs = {"user_email": EMAIL, "cancelled": i > 0, "ends_at": self.future.isoformat(),
+            attrs = {"variant_id": 102, "test_mode": False, "user_email": EMAIL, "cancelled": i > 0, "ends_at": self.future.isoformat(),
                      "renews_at": (self.future + timedelta(days=30)).isoformat(),
                      "updated_at": (self.now + timedelta(seconds=i)).isoformat()}
             payload = {"meta": meta, "data": {"id": "sub_1", "attributes": attrs}}
@@ -404,6 +409,7 @@ class PaddleSignatureFreshnessTests(TestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_bind_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -425,7 +431,7 @@ class FirstPurchaseBindingTests(TestCase):
             "meta": {"event_name": event_name, "event_id": event_id, "custom_data": custom_data or {}},
             "data": {
                 "id": sub_id,
-                "attributes": {
+                "attributes": {"variant_id": 102, "test_mode": False,
                     "user_email": email,
                     "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
                     "updated_at": (timezone.now() + timedelta(seconds=offset)).isoformat(),
@@ -512,6 +518,7 @@ class FirstPurchaseBindingTests(TestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_dup_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -574,6 +581,7 @@ class DuplicateCheckoutPreventionTests(TransactionTestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_del_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -614,7 +622,7 @@ class AccountDeletionSubscriptionWarningTests(TestCase):
                 "event_id": "ls_late_after_delete",
                 "custom_data": {"account_ref": session.reference, "user_email": "bystander@example.test"},
             },
-            "data": {"id": "sub_late_1", "attributes": {"user_email": "bystander@example.test"}},
+            "data": {"id": "sub_late_1", "attributes": {"variant_id": 102, "test_mode": False, "user_email": "bystander@example.test"}},
         }
         raw = json.dumps(payload).encode("utf-8")
         late = Client().post(
@@ -667,6 +675,7 @@ class AccountDeletionSubscriptionWarningTests(TestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_status_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -686,7 +695,7 @@ class DurableCheckoutStatusTests(TestCase):
             "meta": {"event_name": event_name, "event_id": event_id, "custom_data": {"account_ref": ref}},
             "data": {
                 "id": sub_id,
-                "attributes": {
+                "attributes": {"variant_id": 102, "test_mode": False,
                     "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
                     "updated_at": (timezone.now() + timedelta(seconds=offset)).isoformat(),
                 },
@@ -752,7 +761,7 @@ class MigrationUpgradeTests(TransactionTestCase):
         return executor
 
     def test_upgrade_from_0007_backfills_expiry_deduplicates_pending_and_preserves_final_rows(self):
-        self.addCleanup(self._migrate_to, "0009_checkout_review_and_expiry")
+        self.addCleanup(self._migrate_to, "0010_subscription_identity")
         exec_0007 = self._migrate_to("0007_checkout_sessions")
         old_apps = exec_0007.loader.project_state([("backend", "0007_checkout_sessions")]).apps
         User = old_apps.get_model("auth", "User")
@@ -830,6 +839,7 @@ class MigrationUpgradeTests(TransactionTestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_compete_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -853,7 +863,7 @@ class CompetingActivationTests(TestCase):
             "meta": meta,
             "data": {
                 "id": sub_id,
-                "attributes": {
+                "attributes": {"variant_id": 102, "test_mode": False,
                     "user_email": EMAIL,
                     "renews_at": (self.now + timedelta(days=30)).isoformat(),
                     "updated_at": (self.now + timedelta(seconds=offset)).isoformat(),
@@ -918,6 +928,7 @@ class CompetingActivationTests(TestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_review_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -937,7 +948,7 @@ class PaymentUnderReviewTests(TestCase):
             "meta": {"event_name": "subscription_created", "event_id": event_id, "custom_data": {"account_ref": ref}},
             "data": {
                 "id": sub_id,
-                "attributes": {
+                "attributes": {"variant_id": 102, "test_mode": False,
                     "user_email": EMAIL,
                     "renews_at": (timezone.now() + timedelta(days=30)).isoformat(),
                     "updated_at": occurred_at.isoformat(),
@@ -1012,6 +1023,7 @@ class PaymentUnderReviewTests(TestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_attempt_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-monthly",
@@ -1034,7 +1046,7 @@ class SelectedAttemptStatusTests(TestCase):
         attempt_b = _make_checkout(self.user, "lemonsqueezy", "ilc_att_b")
         payload = {
             "meta": {"event_name": "subscription_created", "event_id": "evt_att_b", "custom_data": {"account_ref": attempt_b.reference}},
-            "data": {"id": "sub_att_b", "attributes": {"renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
+            "data": {"id": "sub_att_b", "attributes": {"variant_id": 102, "test_mode": False, "renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
         }
         raw = json.dumps(payload).encode("utf-8")
         self.assertEqual(
@@ -1063,6 +1075,7 @@ class SelectedAttemptStatusTests(TestCase):
 
 
 @override_settings(
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
     BILLING_PROVIDER="lemonsqueezy",
     BILLING_WEBHOOK_SECRET="ls_tier_secret",
     CHECKOUT_URL="https://indexleaf.lemonsqueezy.com/checkout/buy/pro-30d",
@@ -1157,7 +1170,7 @@ class ProTierSeriesTests(TestCase):
                 "event_id": "evt_tier_mismatch",
                 "custom_data": {"account_ref": session.reference, "plan": "starter"},
             },
-            "data": {"id": "sub_tier_1", "attributes": {"renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
+            "data": {"id": "sub_tier_1", "attributes": {"variant_id": 101, "test_mode": False, "renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
         }
         raw_bad = json.dumps(mismatch).encode("utf-8")
         res_bad = self.client.post(
@@ -1181,7 +1194,7 @@ class ProTierSeriesTests(TestCase):
                 "event_id": "evt_tier_starter_ok",
                 "custom_data": {"account_ref": session2.reference, "plan": "starter"},
             },
-            "data": {"id": "sub_tier_2", "attributes": {"renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
+            "data": {"id": "sub_tier_2", "attributes": {"variant_id": 101, "test_mode": False, "renews_at": (timezone.now() + timedelta(days=30)).isoformat()}},
         }
         raw_ok = json.dumps(ok).encode("utf-8")
         self.assertEqual(
@@ -1219,3 +1232,97 @@ class ProTierSeriesTests(TestCase):
         self.assertEqual(len(parsed["papers"]), 600)
         self.assertEqual(pdfs, set())
         self.assertEqual(reviews, [])
+
+
+@override_settings(
+    BILLING_PROVIDER="lemonsqueezy", BILLING_WEBHOOK_SECRET="local-fixture",
+    LEMONSQUEEZY_VARIANTS=TEST_VARIANTS,
+    CHECKOUT_URLS={"researcher": "https://example.test/checkout/researcher"},
+)
+class VerifiedTierTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username=EMAIL, email=EMAIL)
+        self.client.force_login(self.user)
+        self.session = _make_checkout(self.user, "lemonsqueezy", "ilc_local", plan="researcher")
+        self.now = timezone.now()
+
+    def deliver(self, event_id, *, variant=103, status="active", ref=True, test_mode=False, end=True,
+                name="subscription_created", key="sub_new"):
+        payload = {
+            "meta": {"event_id": str(event_id), "event_name": name,
+                     "custom_data": {"account_ref": self.session.reference} if ref else {}},
+            "data": {"id": key, "attributes": {
+                "status": status, "variant_id": variant, "test_mode": test_mode,
+                "updated_at": (self.now + timedelta(seconds=event_id)).isoformat(),
+                "renews_at": (self.now + timedelta(days=30)).isoformat() if end else None,
+            }},
+        }
+        raw = json.dumps(payload).encode()
+        return self.client.post("/api/billing/webhook/", data=raw, content_type="application/json",
+                                HTTP_X_SIGNATURE=compute_signature("local-fixture", raw))
+
+    @override_settings(LEMONSQUEEZY_VARIANTS={})
+    def test_missing_mapping_disables_checkout_and_activation(self):
+        self.assertEqual(checkout_url("researcher"), "")
+        self.assertEqual(self.deliver(1).json()["ignored"], "plan_mismatch")
+        self.assertEqual(plan_for(self.user), "free")
+
+    def test_wrong_product_without_custom_plan_goes_to_review(self):
+        self.assertEqual(self.deliver(1, variant=101).json()["ignored"], "plan_mismatch")
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, "review")
+        self.assertEqual(plan_for(self.user), "free")
+        resolve_checkout_review(self.session.reference, "release")
+        self.assertEqual(self.deliver(2).json()["ignored"], "closed_checkout_ref")
+        self.assertEqual(plan_for(self.user), "free")
+
+    @override_settings(LEMONSQUEEZY_TEST_MODE=True)
+    def test_sandbox_is_labeled_and_rejects_live_events(self):
+        page = self.client.get("/pricing/")
+        self.assertContains(page, "Test checkout only")
+        self.assertNotContains(page, "Subscriptions open")
+        self.assertEqual(self.deliver(1).status_code, 400)
+        self.assertFalse(Subscription.objects.exists())
+        self.assertEqual(self.deliver(2, test_mode=True).status_code, 200)
+        self.assertEqual(plan_for(self.user), "researcher")
+
+    def test_no_test_events_or_open_ended_paid_access(self):
+        self.assertEqual(self.deliver(1, test_mode=True).status_code, 400)
+        self.assertEqual(self.deliver(2, end=False).json()["ignored"], "missing_period_end")
+        self.assertFalse(Subscription.objects.exists())
+
+    def test_missing_provider_identity_never_grants_access(self):
+        self.assertEqual(self.deliver(1, key="").json()["ignored"], "missing_subscription_id")
+        self.assertFalse(Subscription.objects.exists())
+        with self.assertRaises(ValueError):
+            resolve_checkout_review(self.session.reference, "confirm")
+
+    def test_subscription_status_and_verified_plan_win_over_historical_attempt(self):
+        self.assertEqual(self.deliver(1).status_code, 200)
+        self.assertEqual(plan_for(self.user), "researcher")
+        url = f"/account/billing/status/?attempt={self.session.reference}"
+        self.assertEqual(self.deliver(2, variant=101, name="subscription_updated").status_code, 200)
+        self.assertEqual(plan_for(self.user), "starter")
+        self.assertContains(self.client.get(url), "Starter is active")
+        self.deliver(3, ref=False, status="paused", name="subscription_paused")
+        self.assertContains(self.client.get(url), "Your subscription is paused")
+        self.deliver(4, ref=False, status="expired", name="subscription_expired")
+        self.assertContains(self.client.get(url), "Your paid subscription has ended")
+        self.assertNotContains(self.client.get(url), "Free is active")
+
+    def test_missed_renewal_does_not_offer_a_second_subscription(self):
+        self.deliver(1)
+        Subscription.objects.update(current_period_end=self.now - timedelta(minutes=1))
+        self.assertEqual(plan_for(self.user), "free")
+        self.assertEqual(start_or_resume_checkout(self.user, "researcher")[0], "renewal_pending")
+        self.assertContains(self.client.get("/account/billing/status/"), "Renewal confirmation needed")
+        self.assertFalse(CheckoutSession.objects.filter(status="pending").exists())
+
+    def test_provider_events_and_subscriptions_have_independent_namespaces(self):
+        BillingEvent.objects.create(provider="paddle", event_id="1", event_type="subscription.activated")
+        self.assertEqual(self.deliver(1).status_code, 200)
+        self.assertEqual(BillingEvent.objects.filter(event_id="1").count(), 2)
+        second = get_user_model().objects.create_user(username="other@example.test")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Subscription.objects.create(user=second, provider="lemonsqueezy", subscription_id="sub_new")
+        Subscription.objects.create(user=second, provider="paddle", subscription_id="sub_new")

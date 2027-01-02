@@ -45,7 +45,7 @@ class S3DocumentStorage(Storage):
     """Private S3-compatible PDF store (Cloudflare R2, AWS S3, B2, MinIO).
 
     PDFs are never served via public URLs; Django always checks account ownership first.
-    Install boto3 only when enabling S3_BUCKET in a hosted environment.
+    The hosted requirements include boto3. Local installations load it only when needed.
     """
 
     def __init__(self, *, client=None, bucket=None, prefix=None):

@@ -1,17 +1,18 @@
+import { newId } from "./ids.js"
 import * as guest from "./storage.js"
 import * as account from "./account.js"
 import { active, folders, results, sidebar, topbar, collectionPage, librarySections } from "./library.js"
 import { comparePage, comparisonSet, duplicatePage, insightsPage, pickerList } from "./tools.js"
 import { doiKey, statuses } from "./analysis.js"
-import { toCsv, toRis } from "./references.js"
+import { toBibtex, toCsv, toRis } from "./references.js"
 import { readBatch } from "./imports.js"
-import { readPdf } from "./pdf.js"
+import { readPdf, isPdf } from "./pdf.js"
 import { connectSearch, searchForm } from "./discovery.js"
 import { esc, button, download } from "./ui.js"
 import * as modal from "./dialogs.js"
 import { capacityMessage, copyCandidates, copyForm, hasReports, planPanel, projectForm, projectList, shouldShowVerifyNotice, usage, verifyDismissKey } from "./plans.js"
 import { reviewsListPage, reviewWorkspacePage } from "./reviews.js"
-import { canLeaveReview, hasUnsavedReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
+import { canLeaveReview, hasUnsavedReview, persistReview, handleEvidenceCellChange, handleReviewAction, handleReviewImportFile, handleReviewSubmit, handleScreeningNoteChange, handleScreeningShortcut, loadReviewsList } from "./review-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const access = JSON.parse($("#library-access").textContent)
@@ -21,7 +22,7 @@ const { openLibrary, read, save } = signedIn ? account : guest
 const state = { access, plan:access.plans[access.current], email:account.email, section: "all", search: "", sort: "Date added", status: "", limit: 48,
   selected: [], selecting: false, compareIds: [], pickerSearch: "", phrase: "", scope: "",
   reviewsList: [], review: null, revRevision: 0, revTab: "overview", revStage: "ta", revFilter: "pending",
-  revQueueIdx: 0, revSaveStatus: "saved", revConflict: false, revExcludeOpen: "", revStudyPick: [], revDismissedDups: [] }
+  revQueueIdx: 0, revSaveStatus: "saved", revConflict: false, revExcludeOpen: "", revStudyPick: [] }
 const getPaper = id => state.papers.find(p => p.id === id)
 const dialog = modal.dialog
 let exporting = [], moving = [], importing = false, toastTimer, searchTimer
@@ -178,7 +179,7 @@ async function addPapers(rows, files = [], { navigate = true } = {}) {
   const target = !state.settings.sample && state.section === "folder" ? state.folder : ""
   const time = Date.now()
   const papers = rows.map((row,i) => ({
-    status:"Unread", star:false, ...row, id:row.id || crypto.randomUUID(),
+    status:"Unread", star:false, ...row, id:row.id || newId(),
     folder:row.folder || target, added:time - i, sample:false
   }))
   const myFolders = [...new Set([...state.settings.myFolders,...papers.map(p => p.folder).filter(Boolean)])]
@@ -212,7 +213,7 @@ function findPapers() {
 async function attachPdf(paper, file) {
   if (!paper) throw Error("Paper not found.")
   if (paper.sample) throw Error("Attach PDFs to personal papers only.")
-  if (!file || !/\.pdf$/i.test(file.name)) throw Error("Choose a PDF.")
+  if (!isPdf(file)) throw Error("Choose a PDF.")
   if (file.size > 30 * 1024 * 1024) throw Error("File exceeds 30 MB.")
   importing = true
   modal.show("Importing", '<p id="progress" role="status">Reading PDF…</p>')
@@ -302,7 +303,10 @@ function writeExport(type) {
   const backup = () => JSON.stringify({
     format:"Indexleaf-1", papers:exporting.map(({pdf, attachment, id, sample, trashed, added, ...paper}) => paper)
   })
-  const formats = {csv:[toCsv, "text/csv"], ris:[toRis, "application/x-research-info-systems"], json:[backup,"application/json"]}
+  const formats = {
+    csv:[toCsv, "text/csv"], ris:[toRis, "application/x-research-info-systems"],
+    bib:[toBibtex, "application/x-bibtex"], json:[backup,"application/json"]
+  }
   const [encode, mime] = formats[type]
   const data = encode(exporting)
   if (type === "json" && new Blob([data]).size > 30*1024*1024) throw Error("Export smaller groups. The backup limit is 30 MB.")
@@ -328,7 +332,7 @@ async function saveProject(name) {
   const projects = state.settings.projects || []
   if (!signedIn) return showPlans("Create a free account to save projects.")
   if (!name) throw Error("Give the project a name.")
-  const id = state.projectId || crypto.randomUUID()
+  const id = state.projectId || newId()
   const project = {id, name, paperIds:state.compareIds, phrase:state.phrase}
   await preference({projects:[project, ...projects.filter(p => p.id !== id)]}, false)
   state.projectId = id
@@ -380,8 +384,22 @@ function ask(title, message, confirmAction, id) {
     ${button(confirmAction, "Remove", "", "delete", id)}</div>`)
 }
 
+function setupChanged() {
+  const form = $("#rev-setup-form")
+  if (!form) return false
+  return [...form.elements].some(field => field.name && (field.tagName === "SELECT"
+    ? !field.selectedOptions[0]?.defaultSelected : field.value !== field.defaultValue))
+}
+
 async function act(action, id) {
   if (importing) return
+  if (state.section === "reviews" && ["nav", "all", "folder", "rev-back", "rev-tab", "rev-jump",
+      "rev-demo-reset", "rev-delete-ask", "rev-retry-save", "rev-reload-one", "rev-copy-unsaved",
+      "open-project", "examples", "personal", "add", "discover",
+      "export", "rev-export-json", "copy-guest", "new-folder"].includes(action) && setupChanged()) {
+    notify("Save or reset your review setup before continuing.")
+    return
+  }
   if (action === "load-demo-guest" || action.startsWith("rev-")) {
     return handleReviewAction(action, id, reviewCtx())
   }
@@ -456,8 +474,11 @@ async function act(action, id) {
     case "star": return p && update({papers:[{...p, star:!p.star}]})
     case "trash": case "restore":
       if (!p) return
-      await update({papers:[{...p, trashed:action === "trash"}]})
+      await update({papers:[{...p, trashed:action === "trash"}]}, false)
       state.compareIds = state.compareIds.filter(x => x !== id)
+      state.selected = state.selected.filter(x => x !== id)
+      dialog.close()
+      render()
       return notify(action === "trash" ? "Moved to Trash. Restore it from the sidebar." : "Paper restored")
     case "erase": return ask("Delete permanently?", "This removes the paper, any attached PDF and your notes from this library.", "erase-confirm",id)
     case "erase-confirm": return update({remove:[id]})
@@ -497,11 +518,15 @@ async function act(action, id) {
     case "reset-ignored": return preference({ignored:[]})
     case "export-picked": return offerExport(state.selected.map(getPaper).filter(Boolean))
     case "export": {
+      if (state.section === "reviews") {
+        if (!state.review) return notify("Open a review to export its backup.")
+        return handleReviewAction("rev-export-json", "", reviewCtx())
+      }
       if (state.section === "compare") return offerExport(comparisonSet(state))
       if (state.section === "insights" && state.scope) return offerExport(active(state).filter(x => x.folder === state.scope))
       return offerExport(results(state))
     }
-    case "csv": case "json": case "ris": return writeExport(action)
+    case "csv": case "json": case "ris": case "bib": return writeExport(action)
   }
 }
 
@@ -552,7 +577,7 @@ function search(input) {
     return
   }
   if (input.id !== "search") return
-  if (state.section === "reviews" && hasUnsavedReview(state)) {
+  if (state.section === "reviews" && (hasUnsavedReview(state) || setupChanged())) {
     input.value = ""
     return notify("Finish saving your review before searching the library.")
   }
@@ -570,8 +595,8 @@ function search(input) {
 function listen() {
   window.addEventListener("beforeunload", event => {
     const cell = document.activeElement
-    const editing = state.email && cell?.dataset.evRec && cell.value !== cell.defaultValue
-    if (editing || hasUnsavedReview(state)) {
+    const editing = state.email && (cell?.dataset.evRec || cell?.dataset.noteRec) && cell.value !== cell.defaultValue
+    if (editing || hasUnsavedReview(state) || setupChanged()) {
       event.preventDefault()
       event.returnValue = true
     }
@@ -581,10 +606,19 @@ function listen() {
     if (control) act(control.dataset.do, control.dataset.id).catch(report)
     if (event.target === dialog && !importing) dialog.close()
   })
+  document.addEventListener("reset", event => {
+    if (event.target.id === "rev-setup-form") {
+      $("#rev-pico").hidden = state.review.questionMode !== "structured"
+    }
+  })
   dialog.addEventListener("close", () => { guestChoices = [] })
   dialog.addEventListener("cancel", event => { if (importing) event.preventDefault() })
   document.addEventListener("submit",event => {
     if (event.target.id === "logout-form") {
+      if (setupChanged()) {
+        event.preventDefault()
+        return notify("Save or reset your review setup before logging out.")
+      }
       if (hasUnsavedReview(state)) {
         event.preventDefault()
         const form = event.target
@@ -602,13 +636,17 @@ function listen() {
     if (el.id === "attach") attachPdf(getPaper(el.dataset.id), el.files[0]).catch(report)
     if (el.id === "rev-import-file") handleReviewImportFile(el.files[0], reviewCtx()).catch(report)
     if (el.id === "rev-filter") { state.revFilter = el.value; state.revQueueIdx = 0; state.revExcludeOpen = ""; renderContent() }
-    if (el.id === "rev-q-mode" && state.review) { state.review = { ...state.review, questionMode: el.value }; renderContent() }
+    if (el.id === "rev-q-mode" && state.review) {
+      // Keep the draft and all other form values intact until Save setup.
+      $("#rev-pico").hidden = el.value !== "structured"
+    }
     if (el.dataset.revCol && state.review) {
       const key = el.dataset.revCol
       const hidden = new Set(state.review.hiddenColumns || [])
       if (el.checked) hidden.delete(key)
       else hidden.add(key)
-      state.review = { ...state.review, hiddenColumns: [...hidden] }
+      persistReview(state, { ...state.review, hiddenColumns: [...hidden] },
+        { renderContent, notify, showPlans, quiet: true }).catch(report)
       renderContent()
     }
     if (el.dataset.revStudy) {
@@ -620,6 +658,7 @@ function listen() {
       const btn = $('[data-do="rev-link-study"]')
       if (btn) btn.lastChild.textContent = `Link selected (${state.revStudyPick.length})`
     }
+    if (el.dataset.noteRec) handleScreeningNoteChange(el, reviewCtx()).catch(report)
     if (el.dataset.evRec) handleEvidenceCellChange(el, reviewCtx()).catch(report)
     if (el.dataset.pick) {
       const id = el.dataset.pick
@@ -648,6 +687,9 @@ function listen() {
   })
   document.addEventListener("drop",event => {
     event.preventDefault()
+    if (state.section === "reviews" && (setupChanged() || hasUnsavedReview(state))) {
+      return notify("Save review changes before dropping files into the library.")
+    }
     if (!dialog.open || $("#drop")) importFiles([...event.dataTransfer.files])
   })
 }

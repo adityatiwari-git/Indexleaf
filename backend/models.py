@@ -77,13 +77,26 @@ class Subscription(models.Model):
     last_event_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "subscription_id"], condition=~models.Q(subscription_id=""),
+                name="one_owner_per_paid_subscription",
+            )
+        ]
+
 
 class BillingEvent(models.Model):
     """Records processed webhook IDs so retried provider deliveries stay idempotent."""
     provider = models.CharField(max_length=40)
-    event_id = models.CharField(max_length=120, unique=True)
+    event_id = models.CharField(max_length=120)
     event_type = models.CharField(max_length=80)
     received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "event_id"], name="one_billing_event_per_provider")
+        ]
 
 
 class PendingDocumentDeletion(models.Model):
@@ -129,9 +142,14 @@ class CheckoutSession(models.Model):
 class UnmatchedBillingEvent(models.Model):
     """Minimal reconciliation record when a payment cannot be safely matched to one account."""
     provider = models.CharField(max_length=40)
-    event_id = models.CharField(max_length=120, unique=True)
+    event_id = models.CharField(max_length=120)
     event_type = models.CharField(max_length=80)
     subscription_id = models.CharField(max_length=120, blank=True)
     account_ref = models.CharField(max_length=64, blank=True)
     reason = models.CharField(max_length=60)
     received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "event_id"], name="one_unmatched_event_per_provider")
+        ]

@@ -2,12 +2,12 @@ from django.conf import settings
 from django.contrib.auth.views import LogoutView
 from django.db import DatabaseError
 from django.http import JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import path, re_path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.static import serve
-from . import api, billing, pages, reviews
+from . import api, billing, pages, public_search, reviews
 from .accounts import (
     PasswordResetCompletePage, PasswordResetConfirmPage, PasswordResetDonePage,
     PasswordResetRequest, Register, SignIn, VerifyEmailConfirm, VerifyEmailResend,
@@ -20,10 +20,14 @@ from .models import Library
 @never_cache
 @require_safe
 def home(request):
+    if settings.HOSTED and not request.user.is_authenticated and request.GET.get("guest") != "1":
+        return redirect("/welcome/")
     access = {
         "current": plan_for(request.user),
         "plans": PLANS,
         "hosted": settings.HOSTED,
+        "privatePreview": bool(settings.SIGNUP_CODE),
+        "checkoutEnabled": bool(billing.checkout_urls()),
         "emailVerified": is_email_verified(request.user) if request.user.is_authenticated else None,
     }
     return render(request, "index.html", {"access": access})
@@ -66,11 +70,22 @@ urlpatterns = [
     path("", home),
     path("index.html", home),
     path("welcome/", pages.welcome, name="welcome"),
+    path("compare-research-papers/", pages.public_guide, {"page": "compare"}, name="compare-papers"),
+    path("research-paper-analysis/", pages.public_guide, {"page": "analysis"}, name="paper-analysis"),
+    path("examples/Field-A.pdf", pages.practice_pdf, {"letter": "A"}),
+    path("examples/Field-B.pdf", pages.practice_pdf, {"letter": "B"}),
+    path("sitemap.xml", public_search.sitemap, name="sitemap"),
+    path("robots.txt", public_search.robots, name="robots"),
     path("pricing/", pages.pricing, name="pricing"),
     path("terms/", pages.terms, name="terms"),
+    path("contact/", pages.policy_page, {"doc": "contact"}, name="contact"),
+    path("refunds/", pages.policy_page, {"doc": "refunds"}, name="refunds"),
+    path("about/", pages.policy_page, {"doc": "about"}, name="about"),
     path("privacy/", pages.privacy, name="privacy"),
     path("account/", pages.account_settings, name="account-settings"),
     path("account/billing/checkout/", pages.billing_checkout, name="billing-checkout"),
+    path("account/billing/resume/", pages.billing_resume, name="billing-resume"),
+    path("account/billing/stop/", pages.billing_stop, name="billing-stop"),
     path("account/billing/cancel/", pages.billing_cancel, name="billing-cancel"),
     path("account/billing/status/", pages.billing_status, name="billing-status"),
     path("account/export/", pages.account_export, name="account-export"),
@@ -96,5 +111,5 @@ urlpatterns = [
     path("api/reviews/restore/", reviews.review_restore),
     path("api/reviews/<str:key>/", reviews.review_detail),
     path("api/reviews/<str:key>/report/", reviews.review_report),
-    re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs)/.+|covers\.webp)$", asset),
+    re_path(r"^(?P<path>(js|style|icons|fonts|pdfjs|downloads)/.+|covers\.webp)$", asset),
 ]

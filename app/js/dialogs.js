@@ -52,11 +52,11 @@ export function addDialog(state) {
   const {remaining, total} = usage(state)
   show("Add papers", `<div class="plan-summary"><span>${state.plan.name} plan</span>
       <button class="plan-link" data-do="plans">${remaining} of ${total} slots available</button></div>
-    <p>${state.email ? (state.access.hosted ? "Papers and PDFs will be uploaded to the test server. Use practice files only." : "New papers go to My library on this computer.") : "Papers stay in this browser. Notes and collection changes last for this tab."}</p>
+    <p>${state.email ? (state.access.hosted ? "Papers and PDFs will be uploaded to your account." + (state.access.privatePreview ? " Use practice files only." : "") : "New papers go to My library on this computer.") : "Papers stay in this browser. Notes and collection changes last for this tab."}</p>
     <label class="drop" id="drop">
       ${icon("Upload", 28)}<b>Choose files or drop them here</b>
       <small>PDF, RIS, NBIB, BibTeX, CSV, TSV or Indexleaf backup</small>
-      <input type="file" multiple id="files" accept=".pdf,.ris,.nbib,.bib,.bibtex,.csv,.tsv,.txt,.json">
+      <input type="file" multiple id="files" accept="application/pdf,.pdf,.ris,.nbib,.bib,.bibtex,.csv,.tsv,.txt,.json">
     </label>
     ${button("discover",state.email ? "Find papers online" : "Find papers online · Log in",state.email ? "Search" : "Lock","option")}
     ${button("manual","Enter paper details","Pencil","option")}
@@ -108,7 +108,7 @@ export function detail(p) {
     <div class="detail-actions">
       ${p.pdf ? button("pdf","Open PDF","FileText","primary",p.id)
         : p.sample ? "" : `<label class="btn outline attach">${icon("FilePlus2")}Attach PDF
-          <input type="file" id="attach" accept=".pdf" data-id="${esc(p.id)}"></label>`}
+          <input type="file" id="attach" accept="application/pdf,.pdf" data-id="${esc(p.id)}"></label>`}
       ${text ? button("text","Read text","ScanText","outline",p.id) : ""}
       ${button("notes","Notes","NotebookPen", p.pdf ? "outline" : "primary",p.id)}
       ${button("edit","Edit","Pencil","outline",p.id)}
@@ -137,6 +137,7 @@ export function exportDialog(count) {
   show("Export " + count + (count === 1 ? " paper" : " papers"), `
     ${button("csv", "CSV with notes", "Table2", "option")}
     ${button("ris", "RIS references", "FileStack", "option")}
+    ${button("bib", "BibTeX references", "FileStack", "option")}
     ${button("json", "Indexleaf backup", "Braces", "option")}
     <p class="sub">A backup includes notes, paper details and extracted text. Keep your original PDFs separately.</p>`)
 }

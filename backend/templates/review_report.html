@@ -45,7 +45,7 @@
     <h1>{{ review.title }}</h1>
     <p class="meta"><strong>Research question:</strong> {{ review.question|default:"Not entered" }}</p>
     <p class="meta"><strong>Date range:</strong> {{ review.dateRange|default:"Unspecified" }} · <strong>Included:</strong> {{ flow.includedReports }} report{{ flow.includedReports|pluralize }} representing {{ flow.includedStudies }} distinct stud{{ flow.includedStudies|pluralize:"y,ies" }}</p>
-    <p class="meta">Generated locally from Indexleaf Pro preview (no billing active).</p>
+    <p class="meta">Generated with Indexleaf.</p>
   </header>
 
   {% if flow.warnings %}
@@ -60,6 +60,15 @@
     <div class="box"><h3>Inclusion criteria</h3><p>{{ review.inclusion|default:"Not specified"|linebreaksbr }}</p></div>
     <div class="box"><h3>Exclusion criteria</h3><p>{{ review.exclusion|default:"Not specified"|linebreaksbr }}</p></div>
   </div>
+  {% if review.questionMode == "structured" %}
+  <div class="note">
+    <h3>Structured question (PICO)</h3>
+    <p>Population — {{ review.structured.population|default:"Unspecified" }}</p>
+    <p>Intervention — {{ review.structured.intervention|default:"Unspecified" }}</p>
+    <p>Comparator — {{ review.structured.comparator|default:"Unspecified" }}</p>
+    <p>Outcome — {{ review.structured.outcome|default:"Unspecified" }}</p>
+  </div>
+  {% endif %}
   {% if review.scope or review.objectives %}
   <div class="note">
     {% if review.scope %}<p><strong>Scope:</strong> {{ review.scope }}</p>{% endif %}
@@ -107,6 +116,9 @@
         <td>{{ row.finding|default:"Missing" }}{% if row.excerpt %}<br><span class="excerpt">“{{ row.excerpt }}”</span>{% endif %}{% if row.interpretation %}<br><small>Note: {{ row.interpretation }}</small>{% endif %}</td>
         <td>{{ row.limitations|default:"Missing" }}</td>
       </tr>
+      {% if row.additional %}
+      <tr><td colspan="5">{% for label, value in row.additional %}<p><strong>{{ label }}</strong> — {{ value }}</p>{% endfor %}</td></tr>
+      {% endif %}
     {% endfor %}
     </tbody>
   </table>
@@ -123,7 +135,7 @@
       <tr>
         <td>{{ h.at|slice:":19" }}</td>
         <td>{{ h.stage }}</td>
-        <td>{{ h.title|default:h.recordId }}</td>
+        <td>{{ h.title }}</td>
         <td>{{ h.from }} → {{ h.to }}</td>
         <td>{{ h.reason|default:"" }}{% if h.note %} {{ h.note }}{% endif %}</td>
       </tr>

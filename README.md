@@ -2,6 +2,16 @@
 
 Indexleaf is a reading desk for research papers. Bring in a folder of PDFs or a list of references, take notes and compare studies side by side. You can use a guest library or register with an email and password.
 
+## Compare two PDFs without saving them
+
+Open [quick comparison](http://127.0.0.1:8660/compare-research-papers/) after starting the local server. Choose one or two PDFs, or try the two fictional practice reports. Search for a phrase, enter your notes and download a CSV before leaving. The tool reads the files inside the page. It needs a recent browser and a text layer for search. You can also open a [worked analysis example](http://127.0.0.1:8660/research-paper-analysis/) and download a blank comparison matrix.
+
+Use **Add papers** inside the library to keep a copy. Signed-in library imports upload to the server. Guest library imports use browser storage.
+
+## Hosting Indexleaf
+
+The [commercial launch checklist](docs/LAUNCH_CHECKLIST.md) covers domain setup, email verification, operator details, a separate Razorpay sandbox and the go-live checks. The [Ubuntu VPS guide](deploy/vps/README.md) includes installation, automatic HTTPS, PostgreSQL, backups and recovery. Local operation stays free of payment requests. The optional hosted checkout is INR only and defaults to off.
+
 ## Start on Windows
 
 1. Install Python 3.10 or newer if it isn't on your computer. If the old version of Indexleaf is running, press **Ctrl+C** in its terminal.
@@ -35,7 +45,7 @@ Click the paper count in the sidebar to see the current plan. The 12 practice ci
 | Named comparison projects | No | Yes | Yes | Yes | Yes |
 | Printable comparison & PRISMA reports | No | No | No | Yes | Yes |
 
-All plans keep basic search, insights, duplicate review, CSV, RIS and JSON export. Sample papers are excluded from the personal paper count. Moving a paper to Trash does not free a slot. If a batch would exceed your limit, the app asks for a smaller batch. Existing libraries above a limit remain readable, editable and exportable. Larger saved comparisons stay on file if you switch to a smaller plan.
+All plans keep basic search, insights, duplicate review, CSV, RIS, BibTeX and JSON export. Sample papers are excluded from the personal paper count. Moving a paper to Trash does not free a slot. If a batch would exceed your limit, the app asks for a smaller batch. Existing libraries above a limit remain readable, editable and exportable. Larger saved comparisons stay on file if you switch to a smaller plan.
 
 ## Where your library lives
 
@@ -112,7 +122,7 @@ Local operators control their own data and code. These limits demonstrate the pr
 - Record the question, methods, findings and limitations of each study. Compare papers side by side and jump from a matching passage to the page in its PDF.
 - Search titles, citation details and notes. In Compare and Insights, search for a phrase in extracted text. PDF.js extracts text in the browser. In account mode, the local server saves the text and the original PDF.
 - Explore counts by year, journal, reading status and title terms. Review possible duplicates by DOI, PubMed ID, OpenAlex ID or normalised title. You decide which records to keep.
-- Export selected papers or the current view as CSV, RIS or an Indexleaf JSON backup.
+- Export selected papers or the current view as CSV, RIS, BibTeX or an Indexleaf JSON backup.
 - **Reviews workspace (`Reviews` in the sidebar):** Run structured literature reviews separately from saved paper comparisons. Start from selected papers, a collection, an empty workspace, or the clearly labelled fictional reading-reminders demo. Each review tracks:
   - **Overview:** Title, plain or structured (PICO) research question, scope, objectives, date range, inclusion/exclusion criteria with timestamped change history, and flagged decisions when criteria change.
   - **Search log & deduplication:** Saves provider totals, displayed counts, imported counts, and partial/unknown status separately. Matches DOI, PMID, and OpenAlex ID conclusively and suggests similar title/year/author pairs for confirmation. Removing a duplicate in a review preserves provenance and never deletes the library paper.
@@ -131,11 +141,11 @@ Local operators control their own data and code. These limits demonstrate the pr
 
 ## Code and tests
 
-Start with [the study guide](ANTIGRAVITY.md). The interface uses plain HTML, CSS and JavaScript modules. `app/js/main.js` connects actions to `storage.js` for guests and `account.js` for signed-in readers. `app/js/review-model.js` holds pure review logic, deduplication, screening rules, and PRISMA 2020 counting (mirrored server-side in `backend/reviews.py`). `app/js/reviews.js` and `app/js/review-actions.js` render and drive the Reviews workspace. `backend/accounts.py` handles registration, login, email verification (`/verify-email/`), and password reset (`/password-reset/`). Django handles password hashes, sessions, CSRF checks and logout. `backend/api.py` uses Django REST Framework to save account data and check paper ownership. `backend/pages.py` serves `/welcome/`, `/pricing/`, draft `/terms/` and `/privacy/`, `/account/`, full ZIP export/restore, durable billing status/cancel endpoints, and password-confirmed deletion (blocked while a checkout is pending confirmation). `backend/backups.py` builds and restores complete account archives, and `backend/cleanup.py` retries deferred external PDF deletions (`python run.py retry_pdf_deletions`). `backend/billing.py` implements provider-agnostic subscriptions with Razorpay, Lemon Squeezy, and Paddle webhook adapters, strict first-purchase `account_ref` matching (no email-only upgrades), unified checkout eligibility, `Payment under review` reconciliation (`python run.py resolve_billing_review`), Paddle's 5-second timestamp freshness check, and minimal `UnmatchedBillingEvent` records. `backend/models.py` defines `Library`, `Paper`, `StoredDocument`, `Review`, `UserVerification`, `Subscription`, `BillingEvent`, `PendingDocumentDeletion`, `CheckoutSession`, and `UnmatchedBillingEvent` (migrations `0001`–`0009`). `backend/plans.py` sets plan limits.
+Start with [the study guide](ANTIGRAVITY.md). The interface uses plain HTML, CSS and JavaScript modules. `app/js/main.js` connects actions to `storage.js` for guests and `account.js` for signed-in readers. `app/js/review-model.js` holds pure review logic, deduplication, screening rules, and PRISMA 2020 counting (mirrored server-side in `backend/reviews.py`). `app/js/reviews.js` and `app/js/review-actions.js` render and drive the Reviews workspace. `backend/accounts.py` handles registration, login, email verification (`/verify-email/`), and password reset (`/password-reset/`). Django handles password hashes, sessions, CSRF checks and logout. `backend/api.py` uses Django REST Framework to save account data and check paper ownership. `backend/pages.py` serves `/welcome/`, `/pricing/`, draft `/terms/` and `/privacy/`, `/account/`, full ZIP export/restore, durable billing status/cancel endpoints, and password-confirmed deletion (blocked while a checkout is pending confirmation). `backend/backups.py` builds and restores complete account archives, and `backend/cleanup.py` retries deferred external PDF deletions (`python run.py retry_pdf_deletions`). `backend/billing.py` implements provider-agnostic subscriptions with Razorpay, Lemon Squeezy, and Paddle webhook adapters, strict first-purchase `account_ref` matching (no email-only upgrades), unified checkout eligibility, `Payment under review` reconciliation (`python run.py resolve_billing_review`), Paddle's 5-second timestamp freshness check, and minimal `UnmatchedBillingEvent` records. `backend/models.py` defines `Library`, `Paper`, `StoredDocument`, `Review`, `UserVerification`, `Subscription`, `BillingEvent`, `PendingDocumentDeletion`, `CheckoutSession`, and `UnmatchedBillingEvent` (migrations `0001`–`0010`). `backend/plans.py` sets plan limits.
 
 The default `data/` folder holds the SQLite database, uploaded files and a private session key. Git ignores this directory. Stop the server before making a full copy and keep the folder together. To use a different location, set `INDEXLEAF_DATA` to a private directory outside `app/`. Setting `INDEXLEAF_NO_BROWSER=1` skips opening a browser.
 
-To test the local app with a separate PostgreSQL database and files on disk, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files. The hosted profile instead keeps PDF bytes in the same database as the paper records, so the two profiles should never share a database.
+To test the local app with a separate PostgreSQL database and files on disk, install `psycopg[binary]` in the project environment. Set `INDEXLEAF_DB_NAME` to the database name and use the PostgreSQL connection variables `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` as needed. The database must already exist. Changing the database starts a separate library. It does not transfer SQLite records. Use a separate `INDEXLEAF_DATA` directory for its files. The hosted profile uses PostgreSQL for PDF bytes by default and can use private object storage. Keep its database separate from local profiles.
 
 Run checks and tests in the activated Python environment. On Windows you can use `.venv\Scripts\python.exe` in place of `python`. The JavaScript tests need Node.js 22 or newer. A GitHub Actions workflow in `.github/workflows/test.yml` runs both SQLite and PostgreSQL 16 checks on pull requests.
 
@@ -147,15 +157,25 @@ python run.py test
 node --test
 ```
 
+To exercise the mobile review form and a signed-in PDF, comparison, report and backup workflow in Chromium, run the optional browser checks in a development environment with Python 3.11 or later.
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python run.py test backend.browser_smoke
+```
+
+Review API clients must send the latest integer `revision` in the JSON body when updating or deleting a review. A conflict returns HTTP 409. Save a local copy of the edits before reloading the latest review. Send the same revision when requesting a printable review report to check for intervening edits.
+
 ## Limits
 
 - An `Indexleaf-1` library JSON backup contains citation details, notes and extracted text only. For PDFs, saved comparisons, collections, and reviews together, use the full account ZIP export in **Account settings** (`/account/`). Older JSON backup imports have a 30 MB limit.
-- An `Indexleaf-Review-1` review backup contains setup, criteria history, search log, occurrences, records, study links, decision history and evidence. It remaps internal IDs on restore and omits original PDF binaries. Limit is 10 MB per review.
+- An `Indexleaf-Review-1` review backup contains setup, criteria history, search log, occurrences, records, study links, decision history and evidence. It remaps internal IDs on restore and omits original PDF binaries. Limit is 10 MB per review. The evidence table shows 50 reports per page. The evidence CSV covers all included reports.
 - Imports allow 30 files per batch, 30 MB per file and 100 MB total. The personal paper limit depends on your plan. Libraries load into browser memory.
 - PDF text extraction covers up to 400 pages per file. Scans without a text layer need OCR elsewhere. Check the source before quoting, especially for equations and papers with multiple columns.
 - Online search returns up to 10 results per query from PubMed, Crossref, or OpenAlex. A 10-result preview is labelled partial when provider totals are higher or unknown.
 - Phrase search is literal and case-insensitive. Compare and Insights show up to four excerpts per paper. Insights lists up to 30 matching papers.
-- Paid plan previews (Starter `₹19` / `US$1`, Pro `₹79` / `US$3`, Researcher `₹149` / `US$6` per 30 days) have **no live billing or checkout active** until a provider is configured and sandbox-tested. Deleting an Indexleaf account does not automatically cancel an external subscription; Account settings shows a warning and confirmation checkbox whenever an external subscription may still bill. Generating a PRISMA diagram does not certify review quality.
+- Paid plan previews (Starter `₹19` / `US$1`, Pro `₹79` / `US$3`, Researcher `₹149` / `US$6` per 30 days) have **no live billing or checkout active** until a provider is configured and sandbox-tested. Razorpay users must resolve checkout and end their subscription before deleting the account. Other provider accounts display a warning because account deletion does not cancel external billing. Generating a PRISMA diagram does not certify review quality.
 - Local rate limiting and conflict detection use in-process locks and per-record `revision` counters; multi-worker hosting needs shared storage (e.g., Redis) and object storage (S3/R2) for PDFs.
 
 ## Third-party licenses

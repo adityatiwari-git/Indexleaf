@@ -42,7 +42,7 @@ jobs:
         run: python run.py test backend.tests backend.test_sync backend.test_plans backend.test_discovery backend.test_reviews
 
       - name: Run SaaS Django tests
-        run: python run.py test backend.test_saas_phase_a backend.test_saas_phase_b backend.test_saas_launch
+        run: python run.py test backend.test_saas_phase_a backend.test_saas_phase_b backend.test_saas_launch backend.test_commercial backend.test_public_search
 
       - name: Run JavaScript tests
         run: node --test

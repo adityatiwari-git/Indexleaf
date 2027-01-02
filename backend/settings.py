@@ -30,6 +30,8 @@ DEFAULT_FROM_EMAIL = "Indexleaf <noreply@indexleaf.local>"
 PASSWORD_RESET_TIMEOUT = 60 * 60
 BILLING_PROVIDER = "preview"
 BILLING_WEBHOOK_SECRET = ""
+LEMONSQUEEZY_VARIANTS = {}
+LEMONSQUEEZY_TEST_MODE = False
 PADDLE_WEBHOOK_TOLERANCE = 5
 CHECKOUT_SESSION_TTL_MINUTES = 30
 CHECKOUT_URL = ""
@@ -40,6 +42,15 @@ CHECKOUT_URLS = {
 }
 BILLING_PORTAL_URL = ""
 CONTACT_EMAIL = ""
+OPERATOR_NAME = ""
+OPERATOR_ADDRESS = ""
+POLICY_APPROVED = False
+TRUST_LOCAL_PROXY = False
+RAZORPAY_KEY_ID = ""
+RAZORPAY_KEY_SECRET = ""
+RAZORPAY_PLANS = {}
+RAZORPAY_MODE = "test"
+RAZORPAY_CHECKOUT = False
 SIGNUP_CODE = ""
 REGISTRATION_OPEN = True
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
@@ -50,6 +61,7 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "backend.public_search.search_headers",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",

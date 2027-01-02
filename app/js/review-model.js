@@ -57,6 +57,7 @@ export function createReview({ title, question = "", structured = null, scope = 
     exclusion: String(exclusion || "").trim(),
     notes: String(notes || "").trim(),
     criteriaHistory: [],
+    dismissedPairs: [],
     searches: [],
     occurrences: [], // raw imported source occurrences preserving provenance
     records: [],     // canonical review records (one active per unique reference, duplicates linked)
@@ -76,6 +77,10 @@ export function updateCriteria(review, patch, reviewer = "Local reader") {
   const changed = ["inclusion", "exclusion", "question", "dateRange", "scope"].filter(
     k => patch[k] !== undefined && String(patch[k]).trim() !== String(review[k] || "").trim()
   )
+  if (patch.questionMode && patch.questionMode !== review.questionMode) changed.push("questionMode")
+  if (patch.structured && Object.keys(patch.structured).some(k =>
+    String(patch.structured[k]).trim() !== String(review.structured?.[k] || "").trim()
+  )) changed.push("structured")
   const ts = nowIso()
   const next = { ...review, updatedAt: ts }
   for (const k of ["title", "question", "questionMode", "scope", "objectives", "dateRange", "inclusion", "exclusion", "notes"]) {
@@ -85,7 +90,9 @@ export function updateCriteria(review, patch, reviewer = "Local reader") {
   if (changed.length) {
     next.criteriaHistory = [
       ...(review.criteriaHistory || []),
-      { at: ts, reviewer, fields: changed, inclusion: next.inclusion, exclusion: next.exclusion }
+      { at: ts, reviewer, fields: changed, inclusion: next.inclusion, exclusion: next.exclusion,
+        question: next.question, questionMode: next.questionMode, structured: next.structured,
+        dateRange: next.dateRange, scope: next.scope }
     ]
     // Flag previously decided records so the reviewer knows to reconsider after criteria edits.
     next.records = review.records.map(r => {
@@ -109,7 +116,7 @@ export function clearReviewFlag(review, recordId) {
 
 export function normalizeIdSet(rec = {}) {
   const doi = doiKey(rec.doi || "")
-  const pmid = String(rec.pmid || "").trim().replace(/\D+/g, "")
+  const pmid = String(rec.pmid || "").trim().match(/^(?:PMID\s*:?\s*|https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/)?([0-9]{1,10})\/?$/i)?.[1] || ""
   const openalex = /^W[0-9]{1,20}$/i.test(String(rec.openalex || "").trim())
     ? String(rec.openalex).trim().toUpperCase() : ""
   return { doi: /^10\.\d{4,9}\/\S+$/.test(doi) ? doi : "", pmid, openalex }
@@ -161,6 +168,11 @@ export function addSearchRun(review, {
   source, query, filters = "", totalFound = null, displayedCount = null,
   importedCount = 0, importMethod = "online", notes = "", papers = [], at = nowIso(), id = uid("srch")
 }) {
+  // Reject oversized imports before replacing a usable review with an unsavable draft.
+  if (review.searches.length >= 200) throw Error("A review supports up to 200 saved searches.")
+  if (review.records.length + papers.length > 5000) {
+    throw Error("A review supports up to 5,000 records. Import fewer citations or start a new review.")
+  }
   const entry = {
     id,
     source: String(source || "Manual").trim(),
@@ -192,11 +204,17 @@ export function addSearchRun(review, {
       at
     })
   }
-  return { ...review, searches: [entry, ...review.searches], occurrences, records, updatedAt: nowIso() }
+  const next = { ...review, searches: [entry, ...review.searches], occurrences, records, updatedAt: nowIso() }
+  if (new Blob([JSON.stringify(next)]).size > 10 * 1024 * 1024) {
+    throw Error("This import would exceed the 10 MB review limit. Import fewer citations or start a new review.")
+  }
+  return next
 }
 
 // Identify conclusive ID matches and ambiguous title/year/author suggestions without auto-merging.
-export function findReviewDuplicates(review, dismissedPairs = []) {
+export const DUPLICATE_BATCH = 300
+
+export function findReviewDuplicates(review, dismissedPairs = review.dismissedPairs || []) {
   const active = review.records.filter(r => !r.duplicateOf && !r.otherRemoved)
   const dismissed = new Set(dismissedPairs)
   const byKey = new Map()
@@ -214,7 +232,8 @@ export function findReviewDuplicates(review, dismissedPairs = []) {
     if (conclusive) pair.conclusive = true
   }
 
-  for (const r of active) {
+  // Work in bounded batches even for a file containing thousands of identical citations.
+  candidates: for (const r of active) {
     const idKeys = [
       ["DOI", r.doi, true],
       ["PMID", r.pmid, true],
@@ -224,11 +243,14 @@ export function findReviewDuplicates(review, dismissedPairs = []) {
       if (!val) continue
       const k = `${label}|${val}`
       const prev = byKey.get(k) || []
-      for (const other of prev) addPair(other, r, label, conclusive)
+      for (const other of prev) {
+        addPair(other, r, label, conclusive)
+        if (pairs.size >= DUPLICATE_BATCH) break candidates
+      }
       prev.push(r)
       byKey.set(k, prev)
     }
-    const normTitle = normalize(r.title)
+    const normTitle = normalize(r.title || "")
     if (normTitle.length >= 12) {
       const tk = `Title|${normTitle}`
       const prev = byKey.get(tk) || []
@@ -240,6 +262,7 @@ export function findReviewDuplicates(review, dismissedPairs = []) {
         const reason = sameYear && sameAuthor ? "Title, year & author"
           : sameYear ? "Title & year" : "Similar title"
         addPair(other, r, reason, false)
+        if (pairs.size >= DUPLICATE_BATCH) break candidates
       }
       prev.push(r)
       byKey.set(tk, prev)
@@ -264,6 +287,51 @@ function snapshotRecordState(r) {
   }
 }
 
+// Keep original source links separate from data borrowed from duplicate records.
+// Recompute only the affected chain so undoing B in A <- B <- C works in either order.
+const mergeFields = ["doi", "pmid", "openalex", "abstract"]
+
+function refreshMergedSources(records, keepId) {
+  const byId = new Map(records.map(r => [r.id, r]))
+  const children = new Map()
+  for (const r of records) {
+    if (!r.duplicateOf) continue
+    if (!children.has(r.duplicateOf)) children.set(r.duplicateOf, [])
+    children.get(r.duplicateOf).push(r.id)
+  }
+  const seen = new Set()
+  while (byId.has(keepId) && !seen.has(keepId)) {
+    seen.add(keepId)
+    const keep = byId.get(keepId)
+    const original = keep.beforeMerge || {
+      searchIds: keep.searchIds || [], paperId: keep.paperId || null,
+      hasPdf: !!keep.hasPdf, pageCount: keep.pageCount || 0,
+      missing: mergeFields.filter(key => !keep[key])
+    }
+    const merged = { ...keep, searchIds: original.searchIds, paperId: original.paperId,
+      hasPdf: original.hasPdf, pageCount: original.pageCount }
+    for (const key of mergeFields) if (original.missing.includes(key)) merged[key] = ""
+    const sources = new Set(original.searchIds)
+    for (const childId of children.get(keepId) || []) {
+      const child = byId.get(childId)
+      for (const sid of child.searchIds || []) sources.add(sid)
+      for (const key of mergeFields) if (!merged[key] && child[key]) merged[key] = child[key]
+      // Never pair a PDF's page count with the ID of a different attachment.
+      if (child.paperId && (!merged.paperId || (!merged.hasPdf && child.hasPdf))) {
+        merged.paperId = child.paperId
+        merged.hasPdf = !!child.hasPdf
+        merged.pageCount = child.pageCount || 0
+      }
+    }
+    merged.searchIds = [...sources]
+    if (children.has(keepId)) merged.beforeMerge = original
+    else delete merged.beforeMerge
+    byId.set(keepId, merged)
+    keepId = keep.duplicateOf
+  }
+  return records.map(r => byId.get(r.id))
+}
+
 // Mark a record as duplicate of another inside this review (never touches library papers).
 export function confirmDuplicate(review, keepId, duplicateId, reason = "Confirmed match") {
   if (keepId === duplicateId) return review
@@ -271,29 +339,11 @@ export function confirmDuplicate(review, keepId, duplicateId, reason = "Confirme
   const dup = review.records.find(r => r.id === duplicateId && !r.duplicateOf)
   if (!keep || !dup) return review
   const prevState = snapshotRecordState(dup)
-  const mergedSearches = [...new Set([...(keep.searchIds || []), ...(dup.searchIds || [])])]
-  const records = review.records.map(r => {
-    if (r.id === keepId) {
-      return {
-        ...r,
-        searchIds: mergedSearches,
-        doi: r.doi || dup.doi,
-        pmid: r.pmid || dup.pmid,
-        openalex: r.openalex || dup.openalex,
-        abstract: r.abstract || dup.abstract,
-        paperId: r.paperId || dup.paperId,
-        hasPdf: r.hasPdf || dup.hasPdf,
-        pageCount: Math.max(r.pageCount || 0, dup.pageCount || 0)
-      }
-    }
-    if (r.id === duplicateId) {
-      return { ...r, duplicateOf: keepId, duplicateReason: reason, duplicateConfirmed: true }
-    }
-    return r
-  })
+  const records = review.records.map(r => r.id === duplicateId
+    ? { ...r, duplicateOf: keepId, duplicateReason: reason, duplicateConfirmed: true } : r)
   return {
     ...review,
-    records,
+    records: refreshMergedSources(records, keepId),
     decisionHistory: [
       { id: uid("hist"), recordId: duplicateId, stage: "dedup", reviewer: "Reviewer", from: "unique", to: `duplicate:${keepId}`, reason, prevState, at: nowIso() },
       ...review.decisionHistory
@@ -308,8 +358,8 @@ export function undoDuplicate(review, duplicateId) {
   const prevState = snapshotRecordState(dup)
   return {
     ...review,
-    records: review.records.map(r => r.id === duplicateId
-      ? { ...r, duplicateOf: null, duplicateReason: "", duplicateConfirmed: false } : r),
+    records: refreshMergedSources(review.records.map(r => r.id === duplicateId
+      ? { ...r, duplicateOf: null, duplicateReason: "", duplicateConfirmed: false } : r), dup.duplicateOf),
     decisionHistory: [
       { id: uid("hist"), recordId: duplicateId, stage: "dedup", reviewer: "Reviewer", from: `duplicate:${dup.duplicateOf}`, to: "unique", reason: "Undo duplicate", prevState, at: nowIso() },
       ...review.decisionHistory
@@ -351,7 +401,6 @@ export function decideTitleAbstract(review, recordId, decision, { reviewer = "Lo
       next.retrievalStatus = ""
       next.ftDecision = ""
       next.ftReason = ""
-      next.ftNote = ""
       next.studyId = null
     }
     return next
@@ -377,13 +426,10 @@ export function setRetrievalStatus(review, recordId, status, { reviewer = "Local
   const records = review.records.map(r => {
     if (r.id !== recordId) return r
     const next = { ...r, retrievalStatus: status }
-    if (status === "unavailable" || status === "sought" || status === "") {
-      if (status !== "retrieved") {
-        next.ftDecision = ""
-        next.ftReason = ""
-        next.ftNote = ""
-        next.studyId = null
-      }
+    if (status !== "retrieved") {
+      next.ftDecision = ""
+      next.ftReason = ""
+      next.studyId = null
     }
     return next
   })
@@ -497,22 +543,35 @@ export function undoLastDecision(review, recordId = null) {
     undoneEntryId: entry.id,
     at: ts
   }
-  return { ...review, records, decisionHistory: [auditEntry, ...markedHistory], updatedAt: ts }
+  const target = entry.stage === "dedup" && (entry.prevState?.duplicateOf ||
+    review.records.find(r => r.id === entry.recordId)?.duplicateOf)
+  return { ...review, records: target ? refreshMergedSources(records, target) : records,
+    decisionHistory: [auditEntry, ...markedHistory], updatedAt: ts }
 }
 
 // Explicit study grouping: multiple reports can link to one study without collapsing records.
 export function linkReportsToStudy(review, recordIds, label = "") {
   const ids = [...new Set(recordIds)]
-  const included = review.records.filter(r => ids.includes(r.id) && r.ftDecision === "include" && !r.duplicateOf && !r.otherRemoved)
+  const selected = new Set(ids)
+  const included = review.records.filter(r => selected.has(r.id) && isIncludedReport(r))
   if (included.length < 2) throw Error("Select at least two included reports to link to one study.")
   const studyId = uid("std")
   const studyName = String(label || included[0].title.slice(0, 60)).trim()
+  const idSet = new Set(included.map(r => r.id))
+  const previous = new Set(included.map(r => r.studyId).filter(Boolean))
+  const remaining = new Map()
+  for (const r of review.records) {
+    if (previous.has(r.studyId) && !idSet.has(r.id)) {
+      remaining.set(r.studyId, (remaining.get(r.studyId) || 0) + 1)
+    }
+  }
+  const retired = new Set([...previous].filter(id => !(remaining.get(id) >= 2)))
   const studies = [
-    ...review.studies.filter(s => !included.some(r => r.studyId === s.id)),
+    ...review.studies.filter(s => !retired.has(s.id)),
     { id: studyId, label: studyName, createdAt: nowIso() }
   ]
-  const idSet = new Set(included.map(r => r.id))
-  const records = review.records.map(r => idSet.has(r.id) ? { ...r, studyId } : r)
+  const records = review.records.map(r => idSet.has(r.id) ? { ...r, studyId }
+    : retired.has(r.studyId) ? { ...r, studyId: null } : r)
   return { ...review, studies, records, updatedAt: nowIso() }
 }
 
@@ -556,12 +615,12 @@ export function addCustomField(review, label) {
   const clean = String(label || "").trim().slice(0, 48)
   if (!clean) throw Error("Enter a field name.")
   const key = "custom_" + normalize(clean).replace(/\s+/g, "_").slice(0, 32)
-  if (review.customFields.some(f => f.key === key) || EVIDENCE_COLUMNS.some(c => c.key === key)) {
+  if ((review.customFields || []).some(f => f.key === key) || EVIDENCE_COLUMNS.some(c => c.key === key)) {
     throw Error("That column already exists.")
   }
   return {
     ...review,
-    customFields: [...review.customFields, { key, label: clean }],
+    customFields: [...(review.customFields || []), { key, label: clean }],
     updatedAt: nowIso()
   }
 }
@@ -585,6 +644,11 @@ export function screeningQueue(review, stage = "ta", filter = "pending") {
 }
 
 // Single authoritative PRISMA 2020 flow calculation. Never allow manual overrides of derived totals.
+export function isIncludedReport(r) {
+  return !r.duplicateOf && !r.otherRemoved && r.taDecision === "include" &&
+    r.retrievalStatus !== "unavailable" && r.ftDecision === "include"
+}
+
 export function computeFlow(review) {
   const records = review.records || []
   const identified = records.length
@@ -599,8 +663,9 @@ export function computeFlow(review) {
 
   const reportsSought = taIncluded
   const reportsUnavailable = taIncluded.filter(r => r.retrievalStatus === "unavailable")
-  const reportsRetrieved = taIncluded.filter(r => r.retrievalStatus === "retrieved" || r.ftDecision)
-  const reportsRetrievalPending = taIncluded.filter(r => !r.retrievalStatus || (r.retrievalStatus === "sought" && !r.ftDecision))
+  const reportsRetrieved = taIncluded.filter(r => r.retrievalStatus !== "unavailable" &&
+    (r.retrievalStatus === "retrieved" || r.ftDecision))
+  const reportsRetrievalPending = taIncluded.filter(r => (!r.retrievalStatus || r.retrievalStatus === "sought") && !r.ftDecision)
 
   const ftAssessed = reportsRetrieved
   const ftExcluded = ftAssessed.filter(r => r.ftDecision === "exclude")
@@ -627,7 +692,7 @@ export function computeFlow(review) {
   if (ftAssessed.length !== includedReports.length + ftExcluded.length + ftUnsure.length + ftPending.length) {
     warnings.push("Full-text eligibility totals do not balance.")
   }
-  if (review.searches.some(partialSearch)) {
+  if ((review.searches || []).some(partialSearch)) {
     warnings.push("Some searches have missing results, selective imports or unknown totals.")
   }
   if (flaggedCount) {
@@ -686,7 +751,7 @@ export function reviewAnalytics(review) {
   const countBy = (list, fn) => {
     const map = new Map()
     for (const item of list) {
-      const k = fn(item) || "Unspecified"
+      const k = String(fn(item) || "Unspecified")
       map.set(k, (map.get(k) || 0) + 1)
     }
     return [...map].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -698,18 +763,23 @@ export function reviewAnalytics(review) {
     journal: active.filter(r => !r.journal).length,
     authors: active.filter(r => !r.authors).length
   }
-  const included = active.filter(r => r.ftDecision === "include")
-  const methods = [...new Set(included.map(r => review.evidence[r.id]?.fields?.method || "").filter(Boolean))].sort()
-  const outcomes = [...new Set(included.map(r => review.evidence[r.id]?.fields?.outcome || "").filter(Boolean))].sort()
+  // Count once per report. A sparse map avoids rescanning all records for each cell.
+  const counts = new Map(), labels = new Set()
+  for (const r of active) {
+    if (!isIncludedReport(r)) continue
+    const { method, outcome } = review.evidence[r.id]?.fields || {}
+    if (outcome) labels.add(outcome)
+    if (!method) continue
+    if (!counts.has(method)) counts.set(method, new Map())
+    const row = counts.get(method)
+    if (outcome) row.set(outcome, (row.get(outcome) || 0) + 1)
+  }
+  // Bound the on-screen grid only. The CSV retains every field and row.
+  const methods = [...counts.keys()].sort().slice(0, 50)
+  const outcomes = [...labels].sort().slice(0, 50)
+  const truncated = counts.size > methods.length || labels.size > outcomes.length
   const matrix = methods.map(method => ({
-    method,
-    cells: outcomes.map(outcome => ({
-      outcome,
-      count: included.filter(r =>
-        (review.evidence[r.id]?.fields?.method || "") === method &&
-        (review.evidence[r.id]?.fields?.outcome || "") === outcome
-      ).length
-    }))
+    method, cells: outcomes.map(outcome => ({outcome, count: counts.get(method).get(outcome) || 0}))
   }))
   return {
     totalActive: active.length,
@@ -718,7 +788,7 @@ export function reviewAnalytics(review) {
     bySource: countBy(active, r => r.source),
     byReason: countBy(active.filter(r => r.ftDecision === "exclude"), r => r.ftReason),
     missing,
-    evidenceMap: { methods, outcomes, matrix }
+    evidenceMap: { methods, outcomes, matrix, truncated }
   }
 }
 
@@ -855,18 +925,18 @@ export function exportScreeningCsv(review) {
 }
 
 export function exportEvidenceCsv(review) {
-  const included = review.records.filter(r => !r.duplicateOf && !r.otherRemoved && r.ftDecision === "include")
-  const cols = [...EVIDENCE_COLUMNS.filter(c => c.key !== "citation"), ...review.customFields]
+  const included = review.records.filter(isIncludedReport)
+  const cols = [...EVIDENCE_COLUMNS.filter(c => c.key !== "citation"), ...(review.customFields || [])]
   const headers = ["Record ID", "Study ID", "Title", "Authors", "Year", "Journal", "DOI", "PMID",
     "Source Location", "Verbatim Excerpt", "Interpretation", ...cols.map(c => c.label)]
   const rows = included.map(r => {
     const ev = review.evidence[r.id] || { fields: {} }
-    const loc = ev.sourceType === "pdf" && ev.sourcePage ? `PDF Page ${ev.sourcePage}`
+    const loc = ev.sourceType === "pdf" ? (ev.sourcePage ? `PDF Page ${ev.sourcePage}` : "PDF (page unspecified)")
       : ev.sourceType === "manual" ? (ev.sourceLabel || "Manual reference") : "Abstract"
     return [
       r.id, r.studyId || r.id, r.title, r.authors, r.year, r.journal, r.doi, r.pmid,
       loc, ev.excerpt || "", ev.interpretation || "",
-      ...cols.map(c => ev.fields?.[c.key] || "")
+      ...cols.map(c => ev.fields?.[c.key] ?? "")
     ]
   })
   return csvString(headers, rows)
@@ -877,7 +947,7 @@ export function exportReviewBackup(review) {
     format: REVIEW_BACKUP_FORMAT,
     exportedAt: nowIso(),
     review
-  }, null, 2)
+  })
 }
 
 // Validate & remap every internal ID when restoring a review backup into any account.
@@ -910,6 +980,8 @@ export function restoreReviewBackup(rawJson) {
     ...r,
     id: recMap.get(r.id),
     paperId: null, // Never trust foreign library paper IDs across accounts.
+    ...(r.beforeMerge ? { beforeMerge: { ...r.beforeMerge, paperId: null,
+      searchIds: r.beforeMerge.searchIds.map(sid => searchMap.get(sid)).filter(Boolean) } } : {}),
     searchIds: (Array.isArray(r.searchIds) ? r.searchIds : []).map(sid => searchMap.get(sid)).filter(Boolean),
     duplicateOf: r.duplicateOf ? (recMap.get(r.duplicateOf) || null) : null,
     studyId: r.studyId ? (studyMap.get(r.studyId) || null) : null
@@ -965,6 +1037,7 @@ export function restoreReviewBackup(rawJson) {
     }),
     questionMode: src.questionMode === "structured" ? "structured" : "plain",
     criteriaHistory: Array.isArray(src.criteriaHistory) ? src.criteriaHistory : [],
+    dismissedPairs: (src.dismissedPairs || []).map(pair => pair.split("|").map(id => recMap.get(id)).sort().join("|")),
     searches: newSearches,
     occurrences: newOccurrences,
     records: newRecords,

@@ -3,7 +3,7 @@ import { esc, button, icon, headline, blank, options, citationLinks } from "./ui
 import {
   EVIDENCE_COLUMNS, EXCLUSION_REASONS, PRISMA_ATTRIBUTION,
   computeFlow, partialSearch, findReviewDuplicates, prismaFlowSvg, prismaFlowText, reviewAnalytics,
-  screeningQueue
+  screeningQueue, isIncludedReport, DUPLICATE_BATCH
 } from "./review-model.js"
 import { hasReports } from "./plans.js"
 
@@ -23,24 +23,28 @@ export function nextAction(review, flow = computeFlow(review), dupCount = findRe
   }
   const taLeft = flow.taPending + flow.taUnsure
   if (taLeft > 0) {
-    return { tab: "screening", label: `Screen ${taLeft} ${taLeft === 1 ? "record" : "records"}`, detail: "Decide Include, Exclude, or Unsure on title and abstract." }
+    return { tab: "screening", stage: "ta", label: `Screen ${taLeft} ${taLeft === 1 ? "record" : "records"}`, detail: "Decide Include, Exclude, or Unsure on title and abstract." }
   }
   if (flow.reportsRetrievalPending > 0) {
-    return { tab: "screening", label: `Track ${flow.reportsRetrievalPending} ${flow.reportsRetrievalPending === 1 ? "report" : "reports"}`, detail: "Mark full-text reports as retrieved or unavailable." }
+    return { tab: "screening", stage: "ft", label: `Track ${flow.reportsRetrievalPending} ${flow.reportsRetrievalPending === 1 ? "report" : "reports"}`, detail: "Mark full-text reports as retrieved or unavailable." }
   }
   const ftLeft = flow.ftPending + flow.ftUnsure
   if (ftLeft > 0) {
-    return { tab: "screening", label: `Assess ${ftLeft} full ${ftLeft === 1 ? "text" : "texts"}`, detail: "Complete full-text eligibility with a primary exclusion reason." }
+    return { tab: "screening", stage: "ft", label: `Assess ${ftLeft} full ${ftLeft === 1 ? "text" : "texts"}`, detail: "Complete full-text eligibility with a primary exclusion reason." }
   }
-  if (flow.includedReports > 0 && Object.keys(review.evidence || {}).length < flow.includedReports) {
-    const rem = flow.includedReports - Object.keys(review.evidence || {}).length
+  if (flow.flaggedCount) {
+    return { tab: "screening", stage: "ta", filter: "flagged", label: "Recheck flagged decisions",
+      detail: "Revisit decisions affected by changes to the criteria." }
+  }
+  const rem = flow.ids.includedReports.filter(id => !review.evidence?.[id]).length
+  if (rem > 0) {
     return { tab: "evidence", label: `Extract evidence (${rem} left)`, detail: "Record design, sample, method, findings, and source locations." }
   }
   return { tab: "report", label: "Open flow & report", detail: "Review PRISMA counts, descriptive charts, and exports." }
 }
 
 export function reviewsListPage(state) {
-  const { email, reviewsList = [], access } = state
+  const { email, reviewsList = [] } = state
   if (!email) {
     return headline("Reviews", "", "") +
       `<div class="rev-panel rev-next">
@@ -51,7 +55,7 @@ export function reviewsListPage(state) {
           <a class="btn outline" href="/login/">Log in</a>
           ${button("load-demo-guest", "Preview example review", "BookOpen", "light")}
         </div>
-        <small style="margin-top:10px">Free accounts include the complete individual review workflow and CSV/JSON/SVG exports. Pro preview (${access?.plans?.pro?.name || "Pro"}) adds consolidated printable review reports.</small>
+        <small style="margin-top:10px">Free accounts include the complete individual review workflow and CSV/JSON/SVG exports. Pro and Researcher include consolidated printable review reports.</small>
       </div>`
   }
   const hasExample = reviewsList.some(r => r.isExample)
@@ -127,9 +131,7 @@ export function reviewWorkspacePage(state) {
   const rv = state.review
   if (!rv) return reviewsListPage(state)
   const flow = computeFlow(rv)
-  const dups = findReviewDuplicates(rv, state.revDismissedDups || [])
   const tab = state.revTab || "overview"
-  const next = nextAction(rv, flow, dups.length)
 
   const conflictBanner = state.revConflict
     ? `<div class="rev-banner conflict" role="alert">
@@ -164,8 +166,8 @@ export function reviewWorkspacePage(state) {
     </button>`).join("")
 
   let body = ""
-  if (tab === "overview") body = overviewTab(rv, flow, next)
-  else if (tab === "searches") body = searchesTab(rv, flow, dups, state)
+  if (tab === "overview") body = overviewTab(rv, flow, nextAction(rv, flow))
+  else if (tab === "searches") body = searchesTab(rv, flow, findReviewDuplicates(rv), state)
   else if (tab === "screening") body = screeningTab(rv, flow, state)
   else if (tab === "evidence") body = evidenceTab(rv, state)
   else body = reportTab(rv, flow, state)
@@ -212,12 +214,12 @@ function overviewTab(rv, flow, next) {
           </select>
         </label>
         <label>Research question<textarea name="question" rows="2">${esc(rv.question)}</textarea></label>
-        ${rv.questionMode === "structured" ? `<div class="rev-two">
+        <div class="rev-two" id="rev-pico" ${rv.questionMode === "structured" ? "" : "hidden"}>
           <label>Population / setting<input name="pico_population" value="${esc(s.population)}"></label>
           <label>Intervention / exposure<input name="pico_intervention" value="${esc(s.intervention)}"></label>
           <label>Comparator<input name="pico_comparator" value="${esc(s.comparator)}"></label>
           <label>Outcome<input name="pico_outcome" value="${esc(s.outcome)}"></label>
-        </div>` : ""}
+        </div>
         <div class="rev-two">
           <label>Date range<input name="dateRange" placeholder="e.g. 2018–2026" value="${esc(rv.dateRange)}"></label>
           <label>Scope<input name="scope" value="${esc(rv.scope)}"></label>
@@ -230,7 +232,10 @@ function overviewTab(rv, flow, next) {
         <label>Reviewer notes<textarea name="notes" rows="2">${esc(rv.notes)}</textarea></label>
         <div class="between" style="flex-wrap:wrap;gap:10px">
           <small>Changing criteria records a timestamp and flags existing decisions for review.</small>
-          <button class="btn primary">Save setup</button>
+          <div class="row">
+            <button type="reset" class="btn light">Reset changes</button>
+            <button class="btn primary">Save setup</button>
+          </div>
         </div>
       </form>
       ${criteriaLog.length ? `<div class="scr-hist"><h3>Criteria change history</h3>
@@ -243,12 +248,14 @@ function overviewTab(rv, flow, next) {
         <h2>Next step</h2>
         <div class="rev-kpis">
           <div class="rev-kpi"><b>${flow.taPending + flow.taUnsure}</b><span>T/A pending</span></div>
-          <div class="rev-kpi"><b>${flow.ftPending + flow.ftUnsure}</b><span>Full-text pending</span></div>
+          <div class="rev-kpi"><b>${flow.reportsRetrievalPending + flow.ftPending + flow.ftUnsure}</b><span>Full-text pending</span></div>
           <div class="rev-kpi"><b>${flow.includedReports}</b><span>Reports included</span></div>
           <div class="rev-kpi"><b>${flow.includedStudies}</b><span>Distinct studies</span></div>
         </div>
         <p>${esc(next.detail)}</p>
-        ${button("rev-tab", next.label, "BookOpen", "primary", next.tab)}
+        ${next.stage
+          ? button("rev-jump", next.label, "BookOpen", "primary", `screening|${next.stage}|${next.filter || "pending"}`)
+          : button("rev-tab", next.label, "BookOpen", "primary", next.tab)}
       </section>
       <section class="rev-panel">
         <h2>Quick actions</h2>
@@ -313,10 +320,11 @@ function searchesTab(rv, flow, dups, state) {
 
   <section class="rev-panel">
     <div class="between" style="flex-wrap:wrap;gap:10px;margin-bottom:12px">
-      <h2>Duplicate review (${dups.length} pending)</h2>
+      <h2>Duplicate review (${dups.length}${dups.length >= DUPLICATE_BATCH ? "+ in batches" : " pending"})</h2>
       ${dups.length ? "" : `<span class="rev-badge">No pending pairs</span>`}
     </div>
     <p style="margin-bottom:12px">Removing a duplicate inside a review keeps source provenance and <b>never</b> deletes the original paper from your Library.</p>
+    ${dups.length >= DUPLICATE_BATCH ? `<p>Showing the first ${DUPLICATE_BATCH} pairs. More appear as you decide.</p>` : ""}
     ${dupCards || `<p>No unreviewed duplicate candidates found.</p>`}
     ${dupRecords.length ? `<details style="margin-top:14px"><summary>Confirmed duplicates (${dupRecords.length}) — click to review or undo</summary>
       <div class="rev-scroll" style="margin-top:10px"><table class="rev-table">
@@ -369,6 +377,8 @@ function screeningTab(rv, flow, state) {
   }
 
   const currentDecision = stage === "ta" ? rec.taDecision : rec.ftDecision
+  const currentNote = stage === "ta" ? rec.screenNotes : rec.ftNote
+  const excluding = stage === "ft" && state.revExcludeOpen === rec.id
   const pdfBtn = libPaper?.pdf ? button("pdf", "Open PDF", "FileText", "outline", libPaper.id)
     : (libPaper?.pages?.length ? button("text", "Read extracted text", "ScanText", "outline", libPaper.id) : "")
 
@@ -378,7 +388,7 @@ function screeningTab(rv, flow, state) {
       `<button class="btn ${rec.retrievalStatus === st ? "soft" : "outline"}" style="height:32px;font-size:.83rem;padding:0 10px" data-do="rev-retrieval" data-id="${esc(rec.id)}|${st}">${st[0].toUpperCase() + st.slice(1)}</button>`).join("")}
   </div>` : ""
 
-  const reasonBox = stage === "ft" && state.revExcludeOpen === rec.id
+  const reasonBox = excluding
     ? `<form id="rev-ft-exclude-form" data-id="${esc(rec.id)}" class="scr-reason-box rev-form">
         <label>Primary exclusion reason (required)
           <select name="reason" required>
@@ -386,7 +396,7 @@ function screeningTab(rv, flow, state) {
             ${options(EXCLUSION_REASONS, rec.ftReason)}
           </select>
         </label>
-        <label>Note (required if Other)<textarea name="note" rows="2">${esc(rec.ftNote)}</textarea></label>
+        <label>Note (required if Other)<textarea name="note" data-note-rec="${esc(rec.id)}" data-stage="ft" rows="2">${esc(state.revExcludeNote ?? rec.ftNote)}</textarea></label>
         <div class="form-buttons">${button("rev-exclude-cancel", "Cancel", "", "light")}<button class="btn delete">Confirm exclusion</button></div>
       </form>` : ""
 
@@ -407,14 +417,14 @@ function screeningTab(rv, flow, state) {
       <div class="links" style="margin-top:8px">${citationLinks(rec)} ${pdfBtn}</div>
       ${ftControls}
       <p class="scr-abstract">${rec.abstract ? esc(rec.abstract) : `<em class="ev-missing">No abstract supplied. Check the source link or attach a PDF.</em>`}</p>
-      <div class="rev-form">
-        <label>Screening note<textarea id="rev-screen-note" rows="2" placeholder="Optional reasoning for this decision…">${esc(rec.screenNotes)}</textarea></label>
+      ${excluding ? "" : `<div class="rev-form">
+        <label>${stage === "ta" ? "Screening" : "Full-text"} note<textarea id="rev-screen-note" data-note-rec="${esc(rec.id)}" data-stage="${stage}" rows="2" placeholder="Optional reasoning for this decision…">${esc(currentNote)}</textarea></label>
       </div>
       <div class="scr-actions">
         ${button("rev-decide", "Include (I)", "Check", "scr-include", `${rec.id}|include`)}
         ${button("rev-decide", "Exclude (E)", "X", "scr-exclude", `${rec.id}|exclude`)}
         ${button("rev-decide", "Unsure (U)", "CircleHelp", "scr-unsure", `${rec.id}|unsure`)}
-      </div>
+      </div>`}
       <small style="margin-top:8px">${stage === "ta"
         ? "Include advances to full-text review. Unsure stays pending. Shortcuts: I, E, U (disabled while typing)."
         : "Full-text Exclude requires a primary reason. Shortcuts: I, E, U (disabled while typing)."}</small>
@@ -439,7 +449,7 @@ function screeningTab(rv, flow, state) {
 }
 
 function evidenceTab(rv, state) {
-  const included = rv.records.filter(r => !r.duplicateOf && !r.otherRemoved && r.ftDecision === "include")
+  const included = rv.records.filter(isIncludedReport)
   if (!included.length) {
     return `<div class="rev-panel">${blank("No included reports yet",
       "Include reports during Stage 2 full-text eligibility to extract evidence and link multiple reports from the same study.",
@@ -456,12 +466,25 @@ function evidenceTab(rv, state) {
     ${button("rev-add-col-open", "Add field", "Plus", "light")}
   </div>`
 
-  const rows = included.map(r => {
+  const papers = new Map(state.papers.map(p => [p.id, p]))
+  const studies = new Map(rv.studies.map(s => [s.id, s.label]))
+  const size = 50
+  const last = Math.ceil(included.length / size) - 1
+  const page = Math.max(0, Math.min(last, state.revEvidencePage || 0))
+  const start = page * size
+  const pager = last > 0 ? `<div class="row" style="flex-wrap:wrap;gap:8px;margin:8px 0">
+    ${page > 0 ? button("rev-evidence-page", "Previous", "", "outline", String(page - 1)) : ""}
+    <span>Reports ${start + 1}–${Math.min(start + size, included.length)} of ${included.length}</span>
+    ${page < last ? button("rev-evidence-page", "Next", "", "outline", String(page + 1)) : ""}
+  </div>` : ""
+  const rows = included.slice(start, start + size).map(r => {
     const ev = rv.evidence[r.id] || { fields: {}, sourceType: "abstract", excerpt: "", interpretation: "" }
-    const studyLabel = r.studyId ? (rv.studies.find(s => s.id === r.studyId)?.label || r.studyId) : ""
-    const libPaper = r.paperId ? state.papers.find(p => p.id === r.paperId) : null
-    const srcJump = ev.sourceType === "pdf" && ev.sourcePage && libPaper?.pages?.length
-      ? button(`page-${ev.sourcePage - 1}`, `PDF p.${ev.sourcePage}`, "FileText", "light", libPaper.id)
+    const studyLabel = r.studyId ? (studies.get(r.studyId) || r.studyId) : ""
+    const libPaper = papers.get(r.paperId)
+    const srcJump = ev.sourceType === "pdf"
+      ? (ev.sourcePage > 0 && ev.sourcePage <= libPaper?.pages?.length
+        ? button(`page-${ev.sourcePage - 1}`, `PDF p.${ev.sourcePage}`, "FileText", "light", libPaper.id)
+        : `<small>PDF ${ev.sourcePage ? "p." + esc(ev.sourcePage) : "(page unspecified)"}</small>`)
       : (ev.sourceType === "manual" ? `<small>${esc(ev.sourceLabel || "Manual ref")}</small>` : `<small>Abstract</small>`)
 
     return `<tr>
@@ -477,7 +500,7 @@ function evidenceTab(rv, state) {
         <div style="margin-top:6px">${srcJump} ${button("rev-ev-edit", "Source / excerpt", "Pencil", "light", r.id)}</div>
       </td>
       ${visibleCols.filter(c => c.key !== "citation").map(c =>
-        `<td><textarea class="ev-cell-input" data-ev-rec="${esc(r.id)}" data-ev-field="${esc(c.key)}" placeholder="Missing">${esc(ev.fields?.[c.key] || "")}</textarea></td>`).join("")}
+        `<td><textarea class="ev-cell-input" data-ev-rec="${esc(r.id)}" data-ev-field="${esc(c.key)}" placeholder="Missing">${esc(ev.fields?.[c.key] ?? "")}</textarea></td>`).join("")}
     </tr>`
   }).join("")
 
@@ -490,6 +513,7 @@ function evidenceTab(rv, state) {
       </div>
     </div>
     ${colToggles}
+    ${pager}
     <div class="rev-scroll"><table class="rev-table">
       <thead><tr>${visibleCols.map(c => `<th class="${c.locked ? "sticky-col" : ""}">${esc(c.label)}</th>`).join("")}</tr></thead>
       <tbody>${rows}</tbody>
@@ -557,6 +581,7 @@ function reportTab(rv, flow, state) {
     <p class="sub" style="margin:14px 0 6px">Missing fields among ${analytics.totalActive} active records:
       Abstract <b>${analytics.missing.abstract}</b> · DOI <b>${analytics.missing.doi}</b> · Year <b>${analytics.missing.year}</b> · Journal <b>${analytics.missing.journal}</b> · Authors <b>${analytics.missing.authors}</b>.</p>
     <h3 style="margin:16px 0 8px">Evidence map (Method × Outcome)</h3>
+    ${analytics.evidenceMap.truncated ? "<p>Showing up to 50 methods and 50 outcomes alphabetically. Export the evidence CSV for all entries.</p>" : ""}
     ${mapHtml}
     <small style="margin-top:8px">Empty cells indicate gaps in this review collection only — not proof that no research exists worldwide.</small>
   </section>`

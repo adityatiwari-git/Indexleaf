@@ -91,8 +91,61 @@ class ReviewApiTests(TestCase):
         self.assertEqual(self.a.get(f"/api/reviews/{rv['id']}/").json()["review"]["title"], "Demo Review")
 
         # Deleting the review leaves Library papers intact.
-        self.assertEqual(self.post_json(self.a, f"/api/reviews/{rv['id']}/", {}, "delete").status_code, 200)
+        self.assertEqual(self.post_json(self.a, f"/api/reviews/{rv['id']}/", {"revision": 1}, "delete").status_code, 200)
         self.assertEqual(Paper.objects.filter(library=shelf).count(), 1)
+
+    def test_malformed_records_fail_before_saving_or_restoring(self):
+        rv = sample_review()
+        for invalid in ({"notes": "bad\x00text"}, {"records": [None]}, {"records": [{"id": "1"}, {"id": "1"}]},
+                        {"records": [{"id": "1", "beforeMerge": {"searchIds": [{}]}}]},
+                        {"studies": ["cohort"]}, {"evidence": {"rec-0": {"fields": []}}},
+                        {"records": [{"id": "1", "taDecision": "exclude", "ftDecision": "include"}]},
+                        {"records": [{"id": "2", "taDecision": "include", "ftDecision": "exclude"}]},
+                        {"records": [{"id": "3", "retrievalStatus": "unavailable",
+                                      "taDecision": "include", "ftDecision": "include"}]}):
+            with self.subTest(invalid=invalid):
+                data = {**rv, **invalid}
+                self.assertEqual(self.post_json(self.a, "/api/reviews/", {"review": data}).status_code, 400)
+                backup = {"format": reviews.BACKUP_FORMAT, "review": data}
+                self.assertEqual(self.post_json(self.a, "/api/reviews/restore/", backup).status_code, 400)
+        self.assertEqual(self.post_json(self.a, "/api/reviews/", []).status_code, 400)
+        self.assertEqual(self.a.get("/api/reviews/").json(), {"reviews": []})
+
+    def test_stale_delete_and_stale_report_protect_other_tab_edits(self):
+        rv = sample_review()
+        url = f"/api/reviews/{rv['id']}/"
+        self.post_json(self.a, "/api/reviews/", {"review": rv})
+        Group.objects.create(name=PRO_GROUP).user_set.add(Library.objects.get().owner)
+        self.assertEqual(self.post_json(self.a, url, {"review": {**rv, "title": "New"}, "revision": 1},
+                                        "put").json()["revision"], 2)
+        self.assertEqual(self.post_json(self.a, url, {}, "delete").status_code, 400)
+        self.assertEqual(self.post_json(self.a, url, {"revision": 1}, "delete").status_code, 409)
+        self.assertEqual(self.post_json(self.a, url + "report/", {"revision": 1}).status_code, 409)
+        self.assertEqual(self.a.get(url).json()["review"]["title"], "New")
+
+    def test_report_keeps_pico_sources_and_additional_evidence(self):
+        rv = sample_review()
+        rv.update(questionMode="structured", structured={"population": "Grad students"},
+                  customFields=[{"key": "custom_support", "label": "Funding source"}])
+        rv["evidence"]["rec-0"].update(sourceType="pdf",
+            fields={"custom_support": "A < B", "metric": "Completion time"})
+        self.post_json(self.a, "/api/reviews/", {"review": rv})
+        Group.objects.create(name=PRO_GROUP).user_set.add(Library.objects.get().owner)
+        report = self.post_json(self.a, f"/api/reviews/{rv['id']}/report/", {"revision": 1})
+        for value in ("Grad students", "PDF (page unspecified)", "Funding source", "A &lt; B",
+                      "Completion time", "Shared cohort"):
+            self.assertContains(report, value)
+        self.assertNotContains(report, "no billing active")
+
+    def test_restore_remaps_keep_both_decisions_and_pending_retrieval(self):
+        rv = sample_review()
+        rv["dismissedPairs"] = ["rec-0|rec-6"]
+        rv["records"][0].update(retrievalStatus="sought", ftDecision="")
+        restored = self.post_json(self.a, "/api/reviews/restore/",
+                                  {"format": reviews.BACKUP_FORMAT, "review": rv}).json()["review"]
+        self.assertEqual(restored["dismissedPairs"], [
+            "|".join(sorted(restored["records"][i]["id"] for i in (0, 6)))])
+        self.assertEqual(self.a.get("/api/reviews/").json()["reviews"][0]["flow"]["ftPending"], 1)
 
     def test_prisma_flow_reconciliation_and_pro_report_permission(self):
         rv = sample_review()
@@ -130,6 +183,10 @@ class ReviewApiTests(TestCase):
     def test_restore_backup_remaps_ids_and_clears_foreign_paper_links(self):
         rv = sample_review()
         rv["records"][0]["paperId"] = "foreign-paper-id"
+        rv["records"][0]["beforeMerge"] = {
+            "paperId": "foreign-source", "searchIds": ["srch-1"], "missing": ["doi", "abstract"],
+            "hasPdf": False, "pageCount": 0,
+        }
         rv["decisionHistory"] = [{
             "id": "hist-old-1",
             "recordId": "rec-2",
@@ -145,6 +202,9 @@ class ReviewApiTests(TestCase):
         restored = res.json()["review"]
         self.assertNotEqual(restored["id"], rv["id"])
         self.assertTrue(all(r["paperId"] is None for r in restored["records"]))
+        original = restored["records"][0]["beforeMerge"]
+        self.assertIsNone(original["paperId"])
+        self.assertEqual(original["searchIds"], [restored["searches"][0]["id"]])
         new_study_id = restored["studies"][0]["id"]
         restored_hist = restored["decisionHistory"][0]
         self.assertNotEqual(restored_hist["id"], "hist-old-1")

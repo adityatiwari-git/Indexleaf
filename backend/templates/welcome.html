@@ -1,44 +1,36 @@
 {% extends "public_page.html" %}
-{% block title %}Indexleaf · A calm workspace for comparing research papers{% endblock %}
+{% block title %}Indexleaf | Compare research papers and organise your library{% endblock %}
+{% block head %}<link rel="stylesheet" href="/style/guides.css">{% endblock %}
 {% block content %}
-<section class="site-hero">
-  <span class="site-badge">Dedicated research desk</span>
-  <h1>Drop your research papers. Compare them cleanly in one place.</h1>
-  <p>Stop juggling a dozen PDF tabs or pasting one paper at a time into a generic chat window. Indexleaf keeps your papers, extracted text, main points, side-by-side comparisons, and PRISMA 2020 systematic reviews organized together.</p>
+<section class="reader-hero">
+  <span class="eyebrow">A workspace for literature reviews</span>
+  <h1>Compare research papers <em>side by side.</em></h1>
+  <p>Find the same phrase in two papers, check the original pages and write down where the studies agree or differ.</p>
   <div class="site-cta">
     {% if signed_in %}
       <a class="btn primary" href="/">Open your library</a>
       <a class="btn outline" href="/account/">Account settings</a>
     {% else %}
-      <a class="btn primary" href="/register/">Start free</a>
-      <a class="btn outline" href="/">Try guest library (no signup)</a>
+      <a class="btn primary" href="/?guest=1">Try guest library (no signup)</a>
+      {% if signup_available %}<a class="btn outline" href="/register/">Start free</a>{% else %}<a class="btn outline" href="/login/">Sign in</a>{% endif %}
     {% endif %}
   </div>
 </section>
-
+{% include "quick_compare.html" %}
 <section class="site-grid" aria-label="How Indexleaf works">
   <article class="site-card">
-    <h2>1. Collect papers effortlessly</h2>
-    <p>Drop PDFs, import RIS / BibTeX / CSV files, or search PubMed, Crossref, and OpenAlex directly into your private library.</p>
+    <h2>Collect references</h2>
+    <p>Use Add papers in your library to import PDF, RIS, BibTeX and CSV files. Sign in to search PubMed, Crossref and OpenAlex.</p>
   </article>
   <article class="site-card">
-    <h2>2. Extract main points &amp; compare</h2>
-    <p>Keep research questions, methods, findings, limitations, and exact PDF page notes in a structured side-by-side comparison table.</p>
+    <h2>Compare the evidence</h2>
+    <p>Record questions, methods, findings and limitations. Keep a page number with each observation so you can check it later.</p>
+    <a href="/compare-research-papers/">How to compare two papers</a>
   </article>
   <article class="site-card">
-    <h2>3. Run structured reviews</h2>
-    <p>Log searches, remove duplicates with provenance, screen in two stages, link multi-report studies, and export a PRISMA 2020 flow diagram.</p>
-  </article>
-</section>
-
-<section class="site-two" aria-label="Why Indexleaf">
-  <article class="site-card">
-    <h3>Why not just use a PDF viewer + AI chat?</h3>
-    <p>Single-paper chats lose track of sources when you compare 5–20 studies. You end up scrolling through long threads trying to remember which claim came from which PDF.</p>
-  </article>
-  <article class="site-card">
-    <h3>Built for researcher control</h3>
-    <p>Your papers, notes, and reviews stay linked to exact citations. Export everything anytime as CSV, RIS, JSON backups, or printable reports — zero lock-in.</p>
+    <h2>Review a collection</h2>
+    <p>Log searches, review duplicates, screen studies and map reports to the same study. Export a PRISMA flow diagram.</p>
+    <a href="/research-paper-analysis/">See an analysis example</a>
   </article>
 </section>
 {% endblock %}
